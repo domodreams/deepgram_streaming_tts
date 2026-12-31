@@ -1,36 +1,37 @@
-"""History, costs, models and page, with a made-up Deepgram."""
+"""History, costs, voices and page, with a made-up Deepgram."""
 
 import asyncio
 import base64
 import io
 import json
-import sys
 import wave
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("pytest_homeassistant_custom_component")
 
 from homeassistant import config_entries
-from homeassistant.components import stt
 from homeassistant.components.config import config_entries as config_views
 from homeassistant.components.frontend import DATA_PANELS
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from test_integration import (  # noqa: F401 - fixtures
     AUTH_URL,
     DOMAIN,
     ENTITY,
-    METADATA,
+    LIVIA,
     MODELS_URL,
+    THALIA,
     _custom,
     _frontend,
     deepgram,
     entry,
-    speech,
+    get_entity,
+    hear,
+    seconds,
 )
 
 API = "https://api.deepgram.com/v1"
@@ -44,12 +45,13 @@ NO_BILLING = {**DENIED, "details": "The key needs the 'billing:read' scope for t
 COMMANDS = {
     "list": {},
     "subscribe": {},
-    "models": {},
+    "voices": {},
     "account": {},
     "clear": {},
     "delete": {"turn_id": "0" * 16},
     "audio": {"turn_id": "0" * 16},
-    "set_model": {"model": "nova-2"},
+    "set_voice": {"voice": THALIA},
+    "try": {"voice": THALIA},
 }
 
 
@@ -65,19 +67,16 @@ def _account(_custom, monkeypatch, request):  # noqa: F811
         mock.get(MODELS_URL, status=503)
 
 
-def client_module():
+def add(entry, text="La luce è accesa.", length=1, requests=("r1",), **facts):  # noqa: F811
+    """Put a turn in the history as the entity does, and return it."""
     from custom_components.deepgram_streaming_tts import client
 
-    return client
-
-
-def add(entry, text="accendi la luce", seconds=6, **facts):  # noqa: F811
-    """Put a turn in the history as the entity does, and return it."""
-    client = client_module()
-    record = client.Record(text=text, live_s=seconds, live_request_id="r1", **facts)
-    record.audio.extend(bytes(seconds * client.BYTES_PER_SECOND))
-    record.pieces = [client.Piece(text, 0.9, [("accendi", 0.8), ("luce", 0.6)])]
-    entry.runtime_data.async_add(record, client.Options("nova-3", "it"))
+    record = client.Record(
+        text=text, sentences=1, characters=1000, audio_s=length, first_ms=400, **facts
+    )
+    record.request_ids = list(requests)
+    record.audio.extend(bytes(length * client.BYTES_PER_SECOND))
+    entry.runtime_data.async_add(record, LIVIA)
     return entry.runtime_data.turns[-1]
 
 
@@ -98,7 +97,7 @@ def allow_costs(aioclient_mock, **answer):
 
 
 def cost(usd):
-    return {"json": {"response": {"details": {"usd": usd, "duration": 6}}}}
+    return {"json": {"response": {"details": {"usd": usd}}}}
 
 
 @pytest.mark.parametrize(
@@ -113,9 +112,7 @@ def cost(usd):
 async def test_answer_with_the_cost(hass, aioclient_mock, answer, usd):
     from custom_components.deepgram_streaming_tts import api
 
-    aioclient_mock.clear_requests()
-    aioclient_mock.get(f"{api.API_URL}/projects", json={"projects": [{"project_id": "p1"}]})
-    aioclient_mock.get(f"{api.API_URL}/projects/p1/requests/r1", text=json.dumps(answer))
+    allow_costs(aioclient_mock, text=json.dumps(answer))
     assert await api.DeepgramAccount(hass, "k").async_cost("r1") == usd
 
 
@@ -136,25 +133,19 @@ async def ask(hass, entry, hass_ws_client):  # noqa: F811
 
 
 async def test_a_turn_is_kept(hass, deepgram, entry, hass_storage):  # noqa: F811
-    entity = stt.async_get_speech_to_text_entity(hass, ENTITY)
-    await entity.internal_async_process_audio_stream(METADATA, speech())
+    await hear(hass, "Prima frase. Sono le 9:30.")
     deepgram["status"] = 503
-    await entity.internal_async_process_audio_stream(METADATA, speech())
+    with pytest.raises(HomeAssistantError):
+        await hear(hass, "Altra frase.")
     good, bad = entry.runtime_data.turns
-    assert (good["text"], good["path"], good["error"]) == (
-        "Accendi la luce in cucina.",
-        "streaming",
-        None,
-    )
-    assert [piece["text"] for piece in good["pieces"]] == ["Accendi la luce", "in cucina."]
-    assert (good["model"], good["language"], good["numerals"]) == ("nova-3", "it", True)
-    assert good["estimate"] == pytest.approx(0.5 / 60 * 0.0077)
-    assert (bad["text"], bad["path"], bad["error"]) == (
-        "",
-        "fallback",
-        "Deepgram answered HTTP 503",
-    )
-    assert bad["estimate"] == 0
+    assert (good["text"], good["voice"]) == ("Prima frase. Sono le 9:30.", LIVIA)
+    assert (good["sentences"], good["audio_s"], good["error"]) == (2, 2, None)
+    assert sorted(good["request_ids"]) == ["r1", "r2"]
+    # What was sent counts, with the number written out
+    assert good["characters"] == sum(map(len, deepgram["asked"][:2]))
+    assert good["estimate"] == pytest.approx(good["characters"] * 0.03 / 1000)
+    assert (bad["text"], bad["error"]) == ("Altra frase.", "Deepgram answered HTTP 503")
+    assert (bad["estimate"], bad["first_ms"], bad["request_ids"]) == (0, None, [])
     [total] = entry.runtime_data.totals.values()
     assert (total["turns"], total["failures"], total["billed"]) == (2, 1, 1)
 
@@ -166,42 +157,43 @@ async def test_a_turn_is_kept(hass, deepgram, entry, hass_storage):  # noqa: F81
     assert [turn["id"] for turn in entry.runtime_data.turns] == [good["id"], bad["id"]]
 
 
-async def test_an_abandoned_turn_is_not_kept(hass, deepgram, entry):  # noqa: F811
-    async def endless():
-        while True:
-            await asyncio.sleep(0.01)
-            yield bytes(320)
+async def test_a_stopped_text_is_kept(hass, deepgram, entry):  # noqa: F811
+    deepgram["gate"] = asyncio.Event()
 
-    entity = stt.async_get_speech_to_text_entity(hass, ENTITY)
-    task = asyncio.create_task(entity.async_process_audio_stream(METADATA, endless()))
-    await asyncio.sleep(0.1)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert entry.runtime_data.turns == []
+    async def writer():
+        yield "Prima frase. Ultima frase."
+
+    entity = get_entity(hass)
+    speech = entity._wav(writer(), LIVIA)
+    await anext(speech)
+    await anext(speech)
+    await speech.aclose()
+    deepgram["gate"].set()
+    [turn] = entry.runtime_data.turns
+    assert turn["error"] == "Stopped before the end"
+    assert turn["characters"] == len("Prima frase.")
 
 
-async def test_an_error_of_the_history_does_not_touch_the_turn(
+async def test_an_error_of_the_history_does_not_touch_the_speech(
     hass, deepgram, entry, monkeypatch, caplog  # noqa: F811
 ):
     def broken(*_):
         raise ValueError("parola segreta")
 
     monkeypatch.setattr(entry.runtime_data, "_add", broken)
-    entity = stt.async_get_speech_to_text_entity(hass, ENTITY)
-    result = await entity.internal_async_process_audio_stream(METADATA, speech())
-    assert result.result is stt.SpeechResultState.SUCCESS
+    _, sound = await hear(hass, "Prima frase.")
+    assert seconds(sound) == pytest.approx(1, abs=0.1)
     assert "not kept in the history (ValueError)" in caplog.text
     assert "segreta" not in caplog.text
 
 
 async def test_trimming_keeps_the_totals(hass, entry):  # noqa: F811
     history = entry.runtime_data
-    ids = [add(entry)["id"] for _ in range(205)]
+    ids = [add(entry, repeats=1)["id"] for _ in range(205)]
     assert [turn["id"] for turn in history.turns] == ids[-200:]
     [total] = history.totals.values()
-    assert total["turns"] == 205
-    assert total["estimate"] == pytest.approx(205 * 0.1 * 0.0077)
+    assert (total["turns"], total["characters"], total["repeats"]) == (205, 205000, 205)
+    assert total["estimate"] == pytest.approx(205 * 0.03)
 
     history.totals |= {f"20{year}-01": dict(total) for year in range(60, 90)}
     add(entry)
@@ -215,8 +207,8 @@ async def test_audio(hass, entry, ask):  # noqa: F811
     assert not turn["audio"] and not folder(hass).exists()
 
     await set_options(hass, entry, save_audio=True)
-    ids = [add(entry, seconds=1)["id"] for _ in range(52)]
-    long = add(entry, seconds=61)
+    ids = [add(entry)["id"] for _ in range(52)]
+    long = add(entry, length=61)
     await settle(hass)
     assert not long["audio"]
     # The last 50 turns, of which the long one has none
@@ -224,7 +216,7 @@ async def test_audio(hass, entry, ask):  # noqa: F811
     assert (await ask("audio", turn_id=ids[0]))["error"]["code"] == "not_found"
     answer = await ask("audio", turn_id=ids[-1])
     with wave.open(io.BytesIO(base64.b64decode(answer["result"]["wav"]))) as wav:
-        assert wav.getnframes() == 16000
+        assert wav.getnframes() == 24000
 
     assert (await ask("delete", turn_id=ids[-1]))["success"]
     assert not (folder(hass) / f"{ids[-1]}.wav").exists()
@@ -233,6 +225,15 @@ async def test_audio(hass, entry, ask):  # noqa: F811
     assert not folder(hass).parent.exists()
     assert entry.runtime_data.turns
     assert not any(turn["audio"] for turn in entry.runtime_data.turns)
+
+
+async def test_the_saved_audio_is_what_was_spoken(hass, deepgram, entry, ask):  # noqa: F811
+    await set_options(hass, entry, save_audio=True)
+    await hear(hass, "Prima frase. Seconda frase.")
+    await settle(hass)
+    [turn] = entry.runtime_data.turns
+    answer = await ask("audio", turn_id=turn["id"])
+    assert seconds(base64.b64decode(answer["result"]["wav"])) == 2
 
 
 @pytest.mark.parametrize("turn_id", ["../../secrets", "0" * 16 + "\n", "0" * 15 + "/", ""])
@@ -268,14 +269,15 @@ async def test_clear_while_the_audio_is_being_saved(hass, entry, ask):  # noqa: 
 
 
 async def test_history_off_deletes_everything(hass, entry, ask, hass_storage):  # noqa: F811
+    from custom_components.deepgram_streaming_tts.client import Record
+
     await set_options(hass, entry, save_audio=True)
     add(entry)
     await settle(hass)
     await set_options(hass, entry, history=False)
     assert not folder(hass).exists()
     assert f"{DOMAIN}.history" not in hass_storage
-    client = client_module()
-    entry.runtime_data.async_add(client.Record(), client.Options("nova-3", "it"))
+    entry.runtime_data.async_add(Record(), LIVIA)
     result = (await ask("list"))["result"]
     assert (result["turns"], result["settings"]["history"]) == ([], False)
 
@@ -289,10 +291,10 @@ async def test_the_page_stays_during_a_reload(hass, entry, aioclient_mock):  # n
         seen.append(panel and panel.to_response()["title"])
 
     hass.bus.async_listen("panels_updated", look)
-    await set_options(hass, entry, price_live=0.5)
+    await set_options(hass, entry, price=0.5)
     await set_options(hass, entry, sidebar=False)
     await set_options(hass, entry, sidebar=True)
-    assert seen == ["Deepgram", None, "Deepgram"]
+    assert seen == ["Deepgram TTS", None, "Deepgram TTS"]
 
     disabled = config_entries.ConfigEntryDisabler.USER
     await hass.config_entries.async_set_disabled_by(entry.entry_id, disabled)
@@ -325,8 +327,8 @@ async def test_the_flows_as_the_page_uses_them(
     assert fields["history"]["default"] is True
     answers = {name: field["default"] for name, field in fields.items()}
     path = f"options/flow/{form['flow_id']}"
-    status, body = await post(path, answers | {"price_live": -1})
-    assert status == 400 and "price_live" in body["errors"]
+    status, body = await post(path, answers | {"price": -1})
+    assert status == 400 and "price" in body["errors"]
     status, done = await post(path, answers | {"sidebar": False})
     await settle(hass)
     assert (status, done["type"]) == (200, "create_entry")
@@ -345,16 +347,20 @@ async def test_the_flows_as_the_page_uses_them(
     assert not hass.config_entries.flow.async_progress()
 
 
-async def test_remove_deletes_everything(hass, entry, hass_storage):  # noqa: F811
+async def test_remove_deletes_everything(hass, entry, aioclient_mock, hass_storage):  # noqa: F811
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{API}/projects", status=403, json=DENIED)
+    aioclient_mock.get(MODELS_URL, json=MODELS)
     await set_options(hass, entry, save_audio=True)
     add(entry)
     await settle(hass)
     assert PAGE in hass.data[DATA_PANELS]
+    assert f"{DOMAIN}.voices" in hass_storage
     await hass.config_entries.async_remove(entry.entry_id)
     await settle(hass)
     assert PAGE not in hass.data[DATA_PANELS]
     assert not folder(hass).parent.exists()
-    assert f"{DOMAIN}.history" not in hass_storage
+    assert not [name for name in hass_storage if name.startswith(DOMAIN)]
 
 
 async def test_commands_are_for_administrators(
@@ -380,11 +386,11 @@ async def test_live_updates_survive_a_reload(hass, entry, ask):  # noqa: F811
     turn = add(entry)
     event = (await ask.client.receive_json())["event"]
     assert (event["turn"]["id"], len(event["totals"])) == (turn["id"], 1)
-    await set_options(hass, entry, price_live=0.5)
+    await set_options(hass, entry, price=0.5)
     assert (await ask.client.receive_json())["event"] == {}
     add(entry)
     event = (await ask.client.receive_json())["event"]
-    assert event["turn"]["estimate"] == pytest.approx(0.05)
+    assert event["turn"]["estimate"] == pytest.approx(0.5)
 
 
 async def test_real_cost_replaces_the_estimate(hass, entry, aioclient_mock):  # noqa: F811
@@ -410,19 +416,20 @@ async def test_cost_that_comes_late(hass, entry, aioclient_mock):  # noqa: F811
     assert turn["usd"] == 0.0005
 
 
-async def test_fallback_needs_both_costs(hass, entry, aioclient_mock):  # noqa: F811
+async def test_the_cost_of_every_request_is_needed(hass, entry, aioclient_mock):  # noqa: F811
     allow_costs(aioclient_mock, **cost(0.0005))
     aioclient_mock.get(f"{PROJECT}/requests/r2", status=404)
-    turn = add(entry, path="fallback", recorded_s=6, recorded_request_id="r2")
+    turn = add(entry, requests=("r1", "r2"))
+    unknown = add(entry, requests=("r1", None))
     await settle(hass)
-    assert turn["estimate"] == pytest.approx(0.1 * (0.0077 + 0.0043))
-    assert turn["usd"] is None
+    assert (turn["usd"], unknown["usd"]) == (None, None)
 
     allow_costs(aioclient_mock, **cost(0.0005))
     aioclient_mock.get(f"{PROJECT}/requests/r2", **cost(0.0002))
     entry.runtime_data.async_update_costs()
     await settle(hass)
     assert turn["usd"] == pytest.approx(0.0007)
+    assert unknown["usd"] is None
 
 
 async def test_key_without_permissions(hass, entry, ask, aioclient_mock, caplog):  # noqa: F811
@@ -482,129 +489,86 @@ async def test_only_one_permission(hass, entry, ask, aioclient_mock):  # noqa: F
     assert turn["usd"] == 0.0005
 
 
-def listed(name, languages, architecture="nova-3", ways=("streaming", "batch")):
-    return [
-        {
-            "canonical_name": name,
-            "architecture": architecture,
-            "languages": languages,
-            "streaming": way == "streaming",
-            "batch": way == "batch",
-        }
-        for way in ways
-    ]
+def listed(name, languages, architecture="aura-2", accent="Italian"):
+    return {
+        "canonical_name": name,
+        "architecture": architecture,
+        "languages": languages,
+        "metadata": {"accent": accent},
+    }
 
 
 MODELS = {
-    "stt": [
-        *listed("nova-3-general", ["it"]),
-        *listed("nova-3-medical", ["en", "en-US", "multi"], ways=["streaming"]),
-        *listed("nova-3-medical", ["en-GB", "de"], ways=["batch"]),
-        *listed("nova-3-live", ["en"], ways=["streaming"]),
-        *listed("nova-4", ["it"], "nova-4"),
-    ]
+    "stt": [{"canonical_name": "nova-3-general", "architecture": "nova-3"}],
+    "tts": [
+        listed("aura-asteria-en", ["en", "en-US"], "aura", "American"),
+        listed("aura-2-nuova-it", ["it", "it-IT"]),
+        listed(LIVIA, ["it", "it-IT"], accent="<b>"),
+        listed("aura-3-domani-it", ["it"], "aura-3"),
+        listed("aura-2-../../x-it", ["it"]),
+    ],
 }
 
 
-async def test_models(hass, entry, ask, aioclient_mock):  # noqa: F811
+async def test_voices(hass, entry, ask, aioclient_mock, hass_storage):  # noqa: F811
+    names = [item["voice"] for item in (await ask("voices"))["result"]]
+    assert {LIVIA, THALIA} < set(names)  # those built in, with Deepgram out of reach
+
     aioclient_mock.clear_requests()
     aioclient_mock.get(MODELS_URL, json=MODELS)
-    assert (await ask("models"))["result"] == [
-        {"model": "nova-3", "lost": []},
-        {"model": "nova-2", "lost": []},
-        {"model": "nova-3-medical", "lost": []},
+    assert (await ask("voices"))["result"] == [
+        {"voice": LIVIA, "label": "Livia", "language": "it"},
+        {"voice": "aura-2-nuova-it", "label": "Nuova (Italian)", "language": "it"},
+        {"voice": "aura-asteria-en", "label": "Asteria (American, Aura 1)", "language": "en"},
     ]
     assert "Authorization" not in aioclient_mock.mock_calls[-1][3]
-    answer = await ask("set_model", model="nova-4")
-    assert answer["error"]["code"] == "not_found"
-    assert (await ask("set_model", model="nova-3-medical"))["success"]
-    assert entry.options == {"model": "nova-3-medical", "languages": ["en"]}
-    entity = stt.async_get_speech_to_text_entity(hass, ENTITY)
-    assert entity.supported_languages == ["en"]
+    await ask("voices")
+    assert aioclient_mock.call_count == 1  # not read at each visit
+    for wrong in ("aura-3-domani-it", "nova-3-general", ""):
+        assert (await ask("set_voice", voice=wrong))["error"]["code"] == "not_found"
+        assert (await ask("try", voice=wrong))["error"]["code"] == "not_found"
+    entity = get_entity(hass)
+    assert (await ask("set_voice", voice="aura-2-nuova-it"))["success"]
+    assert entry.options == {"voice": "aura-2-nuova-it"}
+    assert entity is get_entity(hass)  # no reload: a speech would stop
+    assert entity.default_options == {"voice": "aura-2-nuova-it"}
+    assert entity.async_get_supported_voices("it")[0].voice_id == "aura-2-nuova-it"
+    assert "fr" not in entity.supported_languages
 
-    # The list is not there any more, the model in use still is
-    hass.data.pop(f"{DOMAIN}_models")
+    # After a restart without Deepgram there is the last good list
+    hass.data.pop(f"{DOMAIN}_voices")
     aioclient_mock.clear_requests()
     aioclient_mock.get(MODELS_URL, exc=TimeoutError)
+    aioclient_mock.get(f"{API}/projects", status=403, json=DENIED)
     await set_options(hass, entry)
-    entity = stt.async_get_speech_to_text_entity(hass, ENTITY)
-    assert entity.supported_languages == ["en"]
-    assert "nova-3-medical" in [item["model"] for item in (await ask("models"))["result"]]
-    form = await hass.config_entries.options.async_init(entry.entry_id)
-    done = await hass.config_entries.options.async_configure(
-        form["flow_id"], {"model": "nova-3-medical"}
-    )
-    await settle(hass)
-    assert done["data"]["languages"] == ["en"]
-
-    assert (await ask("set_model", model="nova-3"))["success"]
-    assert "languages" not in entry.options
+    assert len((await ask("voices"))["result"]) == 3
 
 
-async def test_model_chosen_in_the_options(hass, entry, aioclient_mock):  # noqa: F811
-    aioclient_mock.clear_requests()
-    aioclient_mock.get(MODELS_URL, json=MODELS)
-    form = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        form["flow_id"], {"model": "nova-3-medical", "save_audio": True}
-    )
-    await settle(hass)
-    assert entry.options["languages"] == ["en"]
-    assert entry.options["save_audio"] is True
-
-
-async def test_assistants_that_lose_the_engine(hass, entry, ask, aioclient_mock, monkeypatch):  # noqa: F811
-    from custom_components.deepgram_streaming_tts import panel
-
-    monkeypatch.setattr(panel, "_pipelines", lambda *_: [("Casa", "it"), ("Home", "en")])
-    aioclient_mock.clear_requests()
-    aioclient_mock.get(MODELS_URL, json=MODELS)
-    lost = {item["model"]: item["lost"] for item in (await ask("models"))["result"]}
-    assert lost == {"nova-3": [], "nova-2": [], "nova-3-medical": ["Casa"]}
-
-
-async def test_pipelines_that_use_the_entity(hass, entry, monkeypatch):  # noqa: F811
-    from custom_components.deepgram_streaming_tts import panel
-
-    # The real one needs packages that the tests do not install
-    pipelines = [
-        SimpleNamespace(name="Casa", stt_engine=ENTITY, stt_language="it", language="it"),
-        SimpleNamespace(name="Altro", stt_engine="stt.other", stt_language="it", language="it"),
-    ]
-    module = SimpleNamespace(async_get_pipelines=lambda _: pipelines)
-    monkeypatch.setitem(sys.modules, "homeassistant.components.assist_pipeline", module)
-    assert panel._pipelines(hass, entry) == []
-    hass.config.components.add("assist_pipeline")
-    assert panel._pipelines(hass, entry) == [("Casa", "it")]
-
-
-async def test_upgrade_from_0_1_0(hass, aioclient_mock):
-    options = {"model": "nova-2", "smart_format": True, "punctuate": False, "numerals": False}
-    old = MockConfigEntry(
-        domain=DOMAIN, data={"api_key": "secret", "model": "nova-3"}, options=options
-    )
-    old.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(old.entry_id)
-    await settle(hass)
-    assert old.options == options
-    assert old.runtime_data.enabled
-    entity = stt.async_get_speech_to_text_entity(hass, ENTITY)
-    assert "zu" not in entity.supported_languages
-    # Setting up reads nothing from the network
-    assert aioclient_mock.mock_calls == []
+async def test_try(hass, deepgram, entry, ask):  # noqa: F811
+    answer = await ask("try", voice=THALIA)
+    with wave.open(io.BytesIO(base64.b64decode(answer["result"]["wav"]))) as wav:
+        assert wav.getnframes() == 24000
+    assert deepgram["voices"] == [THALIA]
+    [turn] = entry.runtime_data.turns  # it costs, so it is in the list
+    assert (turn["voice"], turn["text"]) == (THALIA, deepgram["asked"][0])
+    deepgram["status"] = 503
+    answer = await ask("try", voice=THALIA)
+    assert answer["error"]["code"] == "home_assistant_error"
 
 
 async def test_saved_data_that_cannot_be_read(hass, hass_storage):
     hass_storage[f"{DOMAIN}.history"] = {"version": 1, "data": {"turns": [{"id": 5}]}}
-    broken = MockConfigEntry(domain=DOMAIN, data={"api_key": "secret", "model": "nova-3"})
+    hass_storage[f"{DOMAIN}.voices"] = {"version": 1, "data": {LIVIA: 5}}
+    broken = MockConfigEntry(domain=DOMAIN, data={"api_key": "secret", "voice": LIVIA})
     broken.add_to_hass(hass)
     assert await hass.config_entries.async_setup(broken.entry_id)
     assert broken.runtime_data.turns == []
+    assert "it" in get_entity(hass).supported_languages
 
 
 async def test_page(hass, entry, hass_client_no_auth):  # noqa: F811
     panel = hass.data[DATA_PANELS][PAGE].to_response()
-    assert (panel["title"], panel["require_admin"]) == ("Deepgram", True)
+    assert (panel["title"], panel["require_admin"]) == ("Deepgram TTS", True)
     assert panel["config_panel_domain"] is None
     client = await hass_client_no_auth()
     url = panel["config"]["_panel_custom"]["module_url"]

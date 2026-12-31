@@ -1,9 +1,6 @@
 {
   "domain": "deepgram_streaming_tts",
   "name": "Deepgram Streaming TTS",
-  "after_dependencies": [
-    "assist_pipeline"
-  ],
   "codeowners": [
     "@manuxio"
   ],
@@ -11,7 +8,7 @@
   "dependencies": [
     "frontend",
     "http",
-    "stt",
+    "tts",
     "websocket_api"
   ],
   "documentation": "https://github.com/domodreams/deepgram_streaming_tts",
@@ -20,5 +17,5 @@
   "issue_tracker": "https://github.com/domodreams/deepgram_streaming_tts/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.2.1"
+  "version": "0.1.0"
 }

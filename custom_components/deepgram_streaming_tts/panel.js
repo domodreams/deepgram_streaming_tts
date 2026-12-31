@@ -1,25 +1,26 @@
 /* The page of Deepgram Streaming TTS. One file, no build step.
-   The texts of the commands are not trusted: they only go through textContent. */
+   The spoken texts are not trusted: they only go through textContent. */
 
 const DOMAIN = "deepgram_streaming_tts";
-const LOW_WORD = 0.7;
-const LOW_TURN = 0.8;
 
 const EN = {
   menu: "Open the sidebar",
   refresh: "Refresh",
   month: "This month",
-  commands: "Commands",
+  texts: "Spoken texts",
   audio: "Audio",
+  characters: "Characters",
   cost: "Cost",
   failures: "Failed",
-  wait: "Median wait",
+  repeats: "Asked again",
+  repeatsNote: "because cut",
+  wait: "Median first audio",
   balance: "Balance",
   estimate: "estimate",
   real: "real",
   partly: (n, all) => `real for ${n} of ${all}`,
   project: "Whole Deepgram project, this month",
-  projectNote: "Includes text-to-speech and every other use of the project.",
+  projectNote: "Includes speech-to-text and every other use of the project.",
   spent: "Spent",
   requests: "Requests",
   spoken: "Text-to-speech characters",
@@ -30,54 +31,44 @@ const EN = {
   save: "Save",
   saveAndDelete: "Save and delete",
   saved: "Saved.",
-  historyWarning: "Turning off the history deletes the commands, the totals and the saved audio. It cannot be undone.",
-  audioWarning: "Turning off the audio deletes the recordings saved so far. It cannot be undone.",
+  historyWarning: "Turning off the history deletes the texts, the totals and the saved audio. It cannot be undone.",
+  audioWarning: "Turning off the audio deletes what was saved so far. It cannot be undone.",
   accountFailed: "Could not read the figures of the account.",
-  model: "Model",
-  use: "Use this model",
-  modelSaved: "In use from the next command.",
-  modelWarning: (names) =>
-    `This model does not have the language of: ${names}. These assistants would lose this speech-to-text engine.`,
-  history: "Commands",
+  voice: "Default voice",
+  usedVoice: "Voice",
+  voiceAbout: "Used where no other is chosen. An assistant with a voice of its own keeps it: change it in Settings > Voice assistants.",
+  use: "Use this voice",
+  voiceSaved: "In use from the next text.",
+  try: "Try",
+  tryAbout: "Try speaks a short sentence here. It costs a few characters, like any other text.",
+  history: "Spoken texts",
   problems: "Only problems",
   clear: "Clear",
   clearTitle: "Clear the history?",
-  clearText: "This deletes the commands, the monthly totals and the saved audio. It cannot be undone.",
+  clearText: "This deletes the texts, the monthly totals and the saved audio. It cannot be undone.",
   cancel: "Cancel",
-  empty: "No commands yet. What you say to Assist will appear here.",
+  empty: "Nothing yet. What Home Assistant speaks with Deepgram will appear here.",
   noProblems: "No problems.",
   off: "The history is off. Turn it on in the options of the integration.",
-  noText: "(no text)",
-  confidence: "Confidence",
   length: "Length",
-  waited: "Wait",
+  first: "First audio",
   sent: "Sent",
   received: "Received",
-  language: "Language",
-  options: "Options",
-  smart_format: "smart formatting",
-  punctuate: "punctuation",
-  numerals: "numbers as digits",
-  none: "none",
-  liveSeconds: "Live audio",
-  recordedSeconds: "Recording",
+  sentences: "Sentences",
+  sentCharacters: "Characters, repeats included",
   listen: "Listen",
-  noAudio: "The recording is no longer there.",
-  pieces: "Pieces",
-  notFinal: "not confirmed",
-  path: "Path",
-  streaming: "live",
-  fallback: "recording, after the live connection failed",
-  liveError: "Live connection",
+  noAudio: "The audio is no longer there.",
+  repeated: "Audio cut, asked again",
+  cutsLeft: "Ends still cut",
+  lost: "Sentences missing or incomplete",
   error: "Error",
-  connect: "Connection opened in",
-  finish: "Text after the end of the audio",
-  requestLive: "Request id, live",
-  requestRecorded: "Request id, recording",
-  remove: "Delete this command",
+  total: "Whole audio after",
+  requestIds: "Request ids",
+  remove: "Delete this text",
   failed: "failed",
-  resent: "resent",
-  low: "low confidence",
+  incomplete: "incomplete",
+  again: "asked again",
+  cut: "end may be cut",
   loadError: "Could not read the history.",
   actionError: "It did not work. Try again.",
 };
@@ -86,17 +77,20 @@ const IT = {
   menu: "Apri la barra laterale",
   refresh: "Aggiorna",
   month: "Questo mese",
-  commands: "Comandi",
+  texts: "Testi pronunciati",
   audio: "Audio",
+  characters: "Caratteri",
   cost: "Costo",
   failures: "Falliti",
-  wait: "Attesa mediana",
+  repeats: "Richiesti di nuovo",
+  repeatsNote: "perché tagliati",
+  wait: "Primo audio, mediana",
   balance: "Credito",
   estimate: "stima",
   real: "reale",
   partly: (n, all) => `reale per ${n} su ${all}`,
   project: "Tutto il progetto Deepgram, questo mese",
-  projectNote: "Comprende la sintesi vocale e ogni altro uso del progetto.",
+  projectNote: "Comprende il riconoscimento vocale e ogni altro uso del progetto.",
   spent: "Speso",
   requests: "Richieste",
   spoken: "Caratteri di sintesi vocale",
@@ -107,54 +101,44 @@ const IT = {
   save: "Salva",
   saveAndDelete: "Salva e cancella",
   saved: "Salvato.",
-  historyWarning: "Se disattivi la cronologia, i comandi, i totali e l'audio salvato vengono cancellati. Non si può annullare.",
-  audioWarning: "Se disattivi l'audio, le registrazioni salvate finora vengono cancellate. Non si può annullare.",
+  historyWarning: "Se disattivi la cronologia, i testi, i totali e l'audio salvato vengono cancellati. Non si può annullare.",
+  audioWarning: "Se disattivi l'audio, quello salvato finora viene cancellato. Non si può annullare.",
   accountFailed: "Impossibile leggere i dati dell'account.",
-  model: "Modello",
-  use: "Usa questo modello",
-  modelSaved: "In uso dal prossimo comando.",
-  modelWarning: (names) =>
-    `Questo modello non ha la lingua di: ${names}. Questi assistenti perderebbero questo motore di riconoscimento vocale.`,
-  history: "Comandi",
+  voice: "Voce predefinita",
+  usedVoice: "Voce",
+  voiceAbout: "Si usa dove non ne è scelta un'altra. Un assistente con una sua voce la mantiene: si cambia in Impostazioni > Assistenti vocali.",
+  use: "Usa questa voce",
+  voiceSaved: "In uso dal prossimo testo.",
+  try: "Prova",
+  tryAbout: "Prova pronuncia qui una frase breve. Costa pochi caratteri, come ogni altro testo.",
+  history: "Testi pronunciati",
   problems: "Solo problemi",
   clear: "Cancella",
   clearTitle: "Cancellare la cronologia?",
-  clearText: "Cancella i comandi, i totali mensili e l'audio salvato. Non si può annullare.",
+  clearText: "Cancella i testi, i totali mensili e l'audio salvato. Non si può annullare.",
   cancel: "Annulla",
-  empty: "Ancora nessun comando. Quello che dici ad Assist apparirà qui.",
+  empty: "Ancora niente. Quello che Home Assistant pronuncia con Deepgram apparirà qui.",
   noProblems: "Nessun problema.",
   off: "La cronologia è disattivata. Attivala nelle opzioni dell'integrazione.",
-  noText: "(nessun testo)",
-  confidence: "Sicurezza",
   length: "Durata",
-  waited: "Attesa",
+  first: "Primo audio",
   sent: "Inviato",
   received: "Ricevuto",
-  language: "Lingua",
-  options: "Opzioni",
-  smart_format: "formattazione intelligente",
-  punctuate: "punteggiatura",
-  numerals: "numeri in cifre",
-  none: "nessuna",
-  liveSeconds: "Audio dal vivo",
-  recordedSeconds: "Registrazione",
+  sentences: "Frasi",
+  sentCharacters: "Caratteri, ripetizioni comprese",
   listen: "Ascolta",
-  noAudio: "La registrazione non c'è più.",
-  pieces: "Pezzi",
-  notFinal: "non confermato",
-  path: "Percorso",
-  streaming: "dal vivo",
-  fallback: "registrazione, dopo l'errore del collegamento dal vivo",
-  liveError: "Collegamento dal vivo",
+  noAudio: "L'audio non c'è più.",
+  repeated: "Audio tagliato, richiesto di nuovo",
+  cutsLeft: "Finali ancora tagliati",
+  lost: "Frasi mancanti o incomplete",
   error: "Errore",
-  connect: "Collegamento aperto in",
-  finish: "Testo dopo la fine dell'audio",
-  requestLive: "Id richiesta, dal vivo",
-  requestRecorded: "Id richiesta, registrazione",
-  remove: "Cancella questo comando",
+  total: "Tutto l'audio dopo",
+  requestIds: "Id delle richieste",
+  remove: "Cancella questo testo",
   failed: "fallito",
-  resent: "reinviato",
-  low: "poco sicuro",
+  incomplete: "incompleto",
+  again: "richiesto di nuovo",
+  cut: "finale forse tagliato",
   loadError: "Impossibile leggere la cronologia.",
   actionError: "Non ha funzionato. Riprova.",
 };
@@ -197,7 +181,7 @@ h3 { margin: 0 0 6px; font-size: 14px; font-weight: 500; }
 .head h2 { flex: 1; }
 .soft { color: var(--secondary-text-color, #727272); }
 .small { font-size: 12px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 16px; margin: 12px 0 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin: 12px 0 0; }
 .tiles dt { color: var(--secondary-text-color, #727272); font-size: 12px; }
 .tiles dd { margin: 0; font-size: 20px; font-variant-numeric: tabular-nums; }
 .tiles dd small { display: block; font-size: 12px; color: var(--secondary-text-color, #727272); }
@@ -237,6 +221,7 @@ summary:focus-visible { outline-offset: -2px; }
 .text { overflow-wrap: anywhere; }
 .tag { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 4px; font-size: 12px; white-space: nowrap;
   color: var(--primary-text-color, #212121); background: color-mix(in srgb, var(--warning-color, #ffa600) 25%, transparent); }
+.tag.plain { background: color-mix(in srgb, var(--secondary-text-color, #727272) 20%, transparent); }
 .tag.bad { background: color-mix(in srgb, var(--error-color, #db4437) 25%, transparent); }
 .more { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 32px; padding: 12px 16px 16px; }
 .more section { min-width: 0; }
@@ -245,10 +230,6 @@ summary:focus-visible { outline-offset: -2px; }
 .more dd { margin: 0; overflow-wrap: anywhere; }
 .more .foot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .foot .danger { margin-left: auto; }
-.piece + .piece { margin-top: 4px; }
-mark { color: inherit; border-radius: 3px; padding: 0 2px;
-  background: color-mix(in srgb, var(--warning-color, #ffa600) 30%, transparent); }
-mark small { margin-left: 3px; }
 audio { width: 100%; max-width: 360px; height: 40px; }
 dialog { max-width: min(400px, calc(100vw - 32px)); padding: 20px; border: 0; border-radius: 16px;
   color: var(--primary-text-color, #212121); background: var(--card-background-color, #fff); }
@@ -321,9 +302,13 @@ function icon(path) {
   return svg;
 }
 
-const isLow = (turn) => turn.confidence != null && turn.confidence < LOW_TURN;
-const isProblem = (turn) =>
-  Boolean(turn.error) || !turn.text || turn.path === "fallback" || isLow(turn);
+/** Make something to play from the answer of a command. */
+function soundUrl(wav) {
+  const bytes = Uint8Array.from(atob(wav), (char) => char.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+}
+
+const isProblem = (turn) => Boolean(turn.error) || turn.cuts > 0;
 
 class DeepgramStreamingTtsPanel extends HTMLElement {
   constructor() {
@@ -356,6 +341,7 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
 
   disconnectedCallback() {
     this._closeFlows();
+    this._sample?.pause();
     this._subscription?.then((stop) => stop()).catch(() => {});
     this._subscription = undefined;
     this._hass?.connection.removeEventListener("ready", this._reload);
@@ -373,7 +359,7 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
     // After a lost connection some turns may have been missed
     this._hass.connection.addEventListener("ready", this._reload);
     this._load();
-    this._loadModels();
+    this._loadVoices();
     this._loadAccount(false);
   }
 
@@ -414,24 +400,24 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
       this._entryId = data.entry_id;
       this._turns = data.turns;
       this._totals = data.totals;
-      const changed = this._settings?.model !== data.settings.model;
+      const changed = this._settings?.voice !== data.settings.voice;
       this._settings = data.settings;
       this._showError("");
       this._drawSummary();
       this._drawList();
-      if (changed) this._drawModels();
+      if (changed) this._drawVoices();
     } catch (err) {
       this._showError(this._t.loadError);
     }
   }
 
-  async _loadModels() {
+  async _loadVoices() {
     try {
-      this._models = await this._call("models");
+      this._voices = await this._call("voices");
     } catch (err) {
-      this._models = undefined;
+      this._voices = undefined;
     }
-    this._drawModels();
+    this._drawVoices();
   }
 
   async _loadAccount(refresh) {
@@ -470,10 +456,6 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
     return ms == null ? "–" : ms < 1000 ? `${ms} ms` : `${this._number(ms / 1000, 1)} s`;
   }
 
-  _percent(value) {
-    return value == null ? "–" : `${Math.round(value * 100)}%`;
-  }
-
   _time(turn) {
     const at = new Date(turn.at * 1000);
     const today = at.toDateString() === new Date().toDateString();
@@ -509,7 +491,7 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
     );
     refresh.addEventListener("click", () =>
       this._act(refresh, () =>
-        Promise.all([this._load(), this._loadModels(), this._loadAccount(true)]),
+        Promise.all([this._load(), this._loadVoices(), this._loadAccount(true)]),
       ),
     );
 
@@ -527,17 +509,17 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
 
     this._error = el("p", { class: "warning", role: "alert", style: "margin:0", hidden: true });
     this._summary = el("dl", { class: "tiles" });
-    this._balance = el("div", { style: "display:contents" });
     this._project = el("div");
-    this._select = el("select", { id: "model", onchange: () => this._drawModelNote() });
-    this._use = el("button", { class: "main", onclick: () => this._useModel() }, t.use);
-    this._modelNote = el("p", { "aria-live": "polite", hidden: true });
+    this._select = el("select", { id: "voice", onchange: () => this._drawVoiceNote() });
+    this._try = el("button", { onclick: () => this._tryVoice() }, t.try);
+    this._use = el("button", { class: "main", onclick: () => this._useVoice() }, t.use);
+    this._voiceNote = el("p", { "aria-live": "polite", hidden: true });
     this._filter = el("input", { type: "checkbox", onchange: () => this._drawList() });
     this._clear = el("button", { onclick: () => this._dialog.showModal() }, t.clear);
     this._columns = el(
       "div",
       { class: "columns", "aria-hidden": "true" },
-      ...["", "", t.confidence, t.length, t.waited, t.cost].map((name) => el("span", {}, name)),
+      ...["", "", t.characters, t.length, t.first, t.cost].map((name) => el("span", {}, name)),
     );
     this._list = el("div");
     this._empty = el("p", { class: "empty soft" });
@@ -564,7 +546,7 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
 
     root.append(
       el("style", {}, STYLE),
-      el("header", {}, this._menu, el("h1", {}, "Deepgram"), refresh, this._settingsButton),
+      el("header", {}, this._menu, el("h1", {}, "Deepgram TTS"), refresh, this._settingsButton),
       el(
         "main",
         {},
@@ -573,9 +555,10 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
         el(
           "section",
           { class: "card" },
-          el("h2", {}, el("label", { for: "model" }, t.model)),
-          el("div", { class: "row" }, this._select, this._use),
-          this._modelNote,
+          el("h2", {}, el("label", { for: "voice" }, t.voice)),
+          el("div", { class: "row" }, this._select, this._try, this._use),
+          this._voiceNote,
+          el("p", { class: "soft small" }, `${t.voiceAbout} ${t.tryAbout}`),
         ),
         el(
           "section",
@@ -596,7 +579,7 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
     );
     this._showMenu();
     this._drawSummary();
-    this._drawModels();
+    this._drawVoices();
     this._drawList();
     this._drawAccount();
   }
@@ -624,11 +607,12 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
       .format(new Date())
       .slice(0, 7);
     const total = this._totals[month] ?? {
-      turns: 0, failures: 0, audio_s: 0, estimate: 0, billed: 0, real_turns: 0, real: 0, real_estimate: 0,
+      turns: 0, failures: 0, audio_s: 0, characters: 0, repeats: 0,
+      estimate: 0, billed: 0, real_turns: 0, real: 0, real_estimate: 0,
     };
     const waits = this._turns
-      .filter((turn) => turn.month === month && !turn.error && turn.finish_ms != null)
-      .map((turn) => turn.finish_ms)
+      .filter((turn) => turn.month === month && turn.first_ms != null)
+      .map((turn) => turn.first_ms)
       .sort((a, b) => a - b);
     const middle = waits.length >> 1;
     const median = waits.length % 2 ? waits[middle] : Math.round((waits[middle - 1] + waits[middle]) / 2);
@@ -641,10 +625,12 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
       units.toLowerCase() === "usd" ? this._money(amount) : `${this._number(amount, 2, 0)} ${units}`,
     );
     this._summary.replaceChildren(
-      this._tile(t.commands, this._number(total.turns)),
+      this._tile(t.texts, this._number(total.turns)),
+      this._tile(t.characters, this._number(total.characters)),
       this._tile(t.audio, `${this._number(total.audio_s / 60, 1)} min`),
       this._tile(t.cost, this._money(cost), note),
       this._tile(t.failures, this._number(total.failures)),
+      this._tile(t.repeats, this._number(total.repeats), t.repeatsNote),
       this._tile(t.wait, waits.length ? this._wait(median) : "–"),
       ...(balances.length ? [this._tile(t.balance, balances.join(" + "))] : []),
     );
@@ -744,7 +730,7 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
     };
     const askAgain = () => {
       confirmed = false;
-      show(warning, this._modelWarning(form.model?.value()));
+      show(warning, "");
       save.textContent = t.save;
       save.classList.remove("danger");
     };
@@ -818,7 +804,7 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
       const lost = this._lost(form, answers);
       if (lost && !confirmed) {
         confirmed = true;
-        show(warning, `${this._modelWarning(form.model?.value())} ${lost}`.trim());
+        show(warning, lost);
         save.textContent = t.saveAndDelete;
         save.classList.add("danger");
         return;
@@ -918,41 +904,50 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
     return fields;
   }
 
-  _drawModels() {
-    const current = this._settings?.model;
+  _drawVoices() {
+    const current = this._settings?.voice;
     if (!current) return;
-    const names = (this._models ?? [{ model: current }]).map(({ model }) => model);
-    if (!names.includes(current)) names.push(current);
+    const voices = [...(this._voices ?? [])];
+    if (!voices.some(({ voice }) => voice === current)) {
+      voices.push({ voice: current, label: current, language: current.split("-").pop() });
+    }
+    const names = new Intl.DisplayNames([this._language], { type: "language" });
+    const groups = new Map();
+    for (const { voice, label, language } of voices) {
+      if (!groups.has(language)) groups.set(language, el("optgroup", { label: names.of(language) }));
+      groups.get(language).append(el("option", { value: voice }, label));
+    }
     this._select.replaceChildren(
-      ...names.map((name) =>
-        el("option", { value: name }, name.charAt(0).toUpperCase() + name.slice(1)),
-      ),
+      ...[...groups.values()].sort((a, b) => a.label.localeCompare(b.label, this._language)),
     );
     this._select.value = current;
-    this._drawModelNote();
+    this._drawVoiceNote();
   }
 
-  _modelWarning(name) {
-    const lost = this._models?.find(({ model }) => model === name)?.lost ?? [];
-    return lost.length ? this._t.modelWarning(lost.join(", ")) : "";
+  _drawVoiceNote(text = "") {
+    this._use.disabled = this._select.value === this._settings?.voice;
+    this._voiceNote.textContent = text;
+    this._voiceNote.hidden = !text;
   }
 
-  _drawModelNote(text = "") {
-    const { value } = this._select;
-    const warning = this._modelWarning(value);
-    this._use.disabled = value === this._settings?.model;
-    this._modelNote.className = warning ? "warning" : "soft";
-    this._modelNote.textContent = warning || text;
-    this._modelNote.hidden = !this._modelNote.textContent;
-  }
-
-  async _useModel() {
-    const model = this._select.value;
+  async _useVoice() {
+    const voice = this._select.value;
     await this._act(this._use, async () => {
-      await this._call("set_model", { model });
-      this._settings.model = model;
+      await this._call("set_voice", { voice });
+      this._settings.voice = voice;
     });
-    this._drawModelNote(this._settings.model === model ? this._t.modelSaved : "");
+    this._drawVoiceNote(this._settings.voice === voice ? this._t.voiceSaved : "");
+  }
+
+  async _tryVoice() {
+    await this._act(this._try, async () => {
+      const { wav } = await this._call("try", { voice: this._select.value });
+      const url = soundUrl(wav);
+      this._urls.push(url);
+      this._sample?.pause();
+      this._sample = new Audio(url);
+      await this._sample.play();
+    });
   }
 
   _drawList() {
@@ -995,9 +990,11 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
   _row(turn) {
     const t = this._t;
     const tags = [];
-    if (turn.error) tags.push(el("span", { class: "tag bad" }, t.failed));
-    else if (turn.path === "fallback") tags.push(el("span", { class: "tag" }, t.resent));
-    if (isLow(turn)) tags.push(el("span", { class: "tag" }, t.low));
+    if (turn.error) {
+      tags.push(el("span", { class: "tag bad" }, turn.audio_s ? t.incomplete : t.failed));
+    }
+    if (turn.cuts) tags.push(el("span", { class: "tag" }, t.cut));
+    else if (turn.repeats) tags.push(el("span", { class: "tag plain" }, t.again));
     const fact = (name, value) =>
       el("div", { class: value === "–" ? "fact none" : "fact" }, el("span", {}, `${name}: `), value);
     const cost = this._money(turn.usd ?? turn.estimate);
@@ -1009,10 +1006,10 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
         "summary",
         {},
         el("div", { class: "time" }, this._time(turn)),
-        el("div", { class: turn.text ? "text" : "text soft" }, turn.text || t.noText, ...tags),
-        fact(t.confidence, this._percent(turn.confidence)),
+        el("div", { class: "text" }, turn.text, ...tags),
+        fact(t.characters, this._number(turn.characters)),
         fact(t.length, this._seconds(turn.audio_s)),
-        fact(t.waited, this._wait(turn.finish_ms)),
+        fact(t.first, this._wait(turn.first_ms)),
         fact(t.cost, estimated ? `~${cost}` : cost),
       ),
     );
@@ -1035,7 +1032,7 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
 
   _more(turn) {
     const t = this._t;
-    const options = ["smart_format", "punctuate", "numerals"].filter((name) => turn[name]);
+    const ids = turn.request_ids.filter(Boolean);
     const cost = this._money(turn.usd ?? turn.estimate);
     const remove = el("button", { class: "danger" }, t.remove);
     remove.addEventListener("click", () =>
@@ -1049,11 +1046,9 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
         {},
         el("h3", {}, t.sent),
         this._facts([
-          [t.language, turn.language],
-          [t.model, turn.model],
-          [t.options, options.map((name) => t[name]).join(", ") || t.none],
-          [t.liveSeconds, this._seconds(turn.live_s)],
-          [t.recordedSeconds, turn.recorded_s ? this._seconds(turn.recorded_s) : null],
+          [t.usedVoice, turn.voice],
+          [t.sentences, this._number(turn.sentences)],
+          [t.sentCharacters, this._number(turn.characters)],
           [t.cost, turn.usd == null && !turn.estimate ? cost : `${cost} (${turn.usd == null ? t.estimate : t.real})`],
         ]),
       ),
@@ -1062,45 +1057,17 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
         {},
         el("h3", {}, t.received),
         this._facts([
-          [t.pieces, turn.pieces.length ? this._pieces(turn.pieces) : null],
-          [t.path, t[turn.path]],
-          [t.liveError, turn.live_error],
+          [t.audio, this._seconds(turn.audio_s)],
+          [t.first, turn.first_ms == null ? null : this._wait(turn.first_ms)],
+          [t.total, turn.total_ms == null ? null : this._wait(turn.total_ms)],
+          [t.repeated, turn.repeats ? this._number(turn.repeats) : null],
+          [t.cutsLeft, turn.cuts ? this._number(turn.cuts) : null],
+          [t.lost, turn.lost ? this._number(turn.lost) : null],
           [t.error, turn.error],
-          [t.connect, turn.connect_ms == null ? null : this._wait(turn.connect_ms)],
-          [t.finish, turn.finish_ms == null ? null : this._wait(turn.finish_ms)],
-          [t.requestLive, turn.live_request_id],
-          [t.requestRecorded, turn.recorded_request_id],
+          [t.requestIds, ids.length ? el("div", {}, ...ids.map((id) => el("div", {}, id))) : null],
         ]),
       ),
       el("div", { class: "foot" }, turn.audio ? this._player(turn) : null, remove),
-    );
-  }
-
-  _pieces(pieces) {
-    const t = this._t;
-    return el(
-      "div",
-      {},
-      ...pieces.map((piece) => {
-        const words = piece.words.length
-          ? piece.words.flatMap(([word, confidence]) => [
-              confidence < LOW_WORD
-                ? el("mark", {}, word, el("small", {}, this._percent(confidence)))
-                : word,
-              " ",
-            ])
-          : [`${piece.text} `];
-        const notes = [
-          piece.confidence == null ? "" : this._percent(piece.confidence),
-          piece.final ? "" : t.notFinal,
-        ].filter(Boolean);
-        return el(
-          "div",
-          { class: "piece" },
-          ...words,
-          notes.length ? el("span", { class: "soft small" }, `(${notes.join(", ")})`) : null,
-        );
-      }),
     );
   }
 
@@ -1111,8 +1078,7 @@ class DeepgramStreamingTtsPanel extends HTMLElement {
       button.disabled = true;
       try {
         const { wav } = await this._call("audio", { turn_id: turn.id });
-        const bytes = Uint8Array.from(atob(wav), (char) => char.charCodeAt(0));
-        const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+        const url = soundUrl(wav);
         this._urls.push(url);
         const player = el("audio", { controls: true, src: url });
         place.replaceChildren(player);

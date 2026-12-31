@@ -1,6 +1,6 @@
-The language lists in const.py, the shape of the config flow in config_flow.py and
-the wording of some strings are adapted from ha-deepgram-stt
-(https://github.com/devqcf/ha-deepgram-stt), used under this licence:
+The shape of the config flow in config_flow.py and the wording of some strings are
+adapted from ha-deepgram-stt (https://github.com/devqcf/ha-deepgram-stt), used under
+this licence:
 
 MIT License
 

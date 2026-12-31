@@ -47,10 +47,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: uv venv --python ${{ matrix.python }}
-      - run: uv pip install $PACKAGES pytest-homeassistant-custom-component
+      - run: uv pip install $PACKAGES pytest-homeassistant-custom-component ha-ffmpeg mutagen
       # Again, with the versions of the dependencies that this Home Assistant uses
       - run: >
-          uv pip install $PACKAGES pytest-homeassistant-custom-component
+          uv pip install $PACKAGES pytest-homeassistant-custom-component ha-ffmpeg mutagen
           -c .venv/lib/python${{ matrix.python }}/site-packages/homeassistant/package_constraints.txt
       - run: uv run --no-project python -m pytest -q --asyncio-mode=auto tests/integration

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
@@ -30,20 +30,23 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .api import async_get_models
 from .client import DeepgramAuthError, DeepgramError, async_validate_key
 from .const import (
-    CONF_MODEL,
-    DEFAULT_MODEL,
-    DEFAULT_PRICES,
+    CONF_PRICE,
+    CONF_VOICE,
     DEFAULT_SWITCHES,
     DOMAIN,
-    MODELS,
     NAME,
-    OTHER_DOMAIN,
+    OTHER_DOMAINS,
     PANEL_URL,
     get_settings,
-    model_options,
+)
+from .voices import (
+    Voices,
+    async_first_voice,
+    async_get_voices,
+    async_load_voices,
+    async_refresh_voices,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,31 +54,42 @@ _LOGGER = logging.getLogger(__name__)
 KEY_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 PRICE_SELECTOR = NumberSelector(
     NumberSelectorConfig(
-        min=0, step="any", unit_of_measurement="USD/min", mode=NumberSelectorMode.BOX
+        min=0,
+        step="any",
+        unit_of_measurement="USD/1000",
+        mode=NumberSelectorMode.BOX,
     )
 )
 
 
-def _model_selector(models: Iterable[str]) -> SelectSelector:
+def _voice_selector(voices: Voices) -> SelectSelector:
+    names = sorted(voices, key=lambda name: (name.rsplit("-", 1)[-1], name))
     return SelectSelector(
         SelectSelectorConfig(
-            options=[SelectOptionDict(value=m, label=m.capitalize()) for m in models],
+            options=[
+                SelectOptionDict(
+                    value=name,
+                    label=f"{name.rsplit('-', 1)[-1]} · {voices[name]['label']}",
+                )
+                for name in names
+            ],
             mode=SelectSelectorMode.DROPDOWN,
         )
     )
 
 
 class DeepgramStreamConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Ask for the key and the model."""
+    """Ask for the key and the voice."""
 
     VERSION = 1
 
     @callback
     def _other_key(self) -> str:
-        """Return the key of the other Deepgram integration, if there is one."""
-        for entry in self.hass.config_entries.async_entries(OTHER_DOMAIN):
-            if key := str(entry.data.get(CONF_API_KEY) or "").strip():
-                return key
+        """Return the key of another Deepgram integration, if there is one."""
+        for domain in OTHER_DOMAINS:
+            for entry in self.hass.config_entries.async_entries(domain):
+                if key := str(entry.data.get(CONF_API_KEY) or "").strip():
+                    return key
         return ""
 
     async def _async_check(self, key: str) -> dict[str, str]:
@@ -119,16 +133,19 @@ class DeepgramStreamConfigFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 return self.async_create_entry(
                     title=NAME,
-                    data={CONF_API_KEY: key, CONF_MODEL: user_input[CONF_MODEL]},
+                    data={CONF_API_KEY: key, CONF_VOICE: user_input[CONF_VOICE]},
                 )
+        await async_load_voices(self.hass)
+        await async_refresh_voices(self.hass)
         key_field = vol.Optional if step_id == "reuse" else vol.Required
-        model = (user_input or {}).get(CONF_MODEL, DEFAULT_MODEL)
+        voice = (user_input or {}).get(CONF_VOICE) or async_first_voice(self.hass)
+        selector = _voice_selector(async_get_voices(self.hass, voice))
         return self.async_show_form(
             step_id=step_id,
             data_schema=vol.Schema(
                 {
                     key_field(CONF_API_KEY): KEY_SELECTOR,
-                    vol.Required(CONF_MODEL, default=model): _model_selector(MODELS),
+                    vol.Required(CONF_VOICE, default=voice): selector,
                 }
             ),
             errors=errors,
@@ -181,24 +198,21 @@ class DeepgramStreamConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class DeepgramStreamOptionsFlow(OptionsFlowWithReload):
-    """Model, formatting, history and prices."""
-
-    _models: dict[str, list[str]]
+    """Voice, history and price."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show or save the options."""
         if user_input is not None:
-            chosen = model_options(user_input[CONF_MODEL], self._models)
-            return self.async_create_entry(data=user_input | chosen)
-        self._models = await async_get_models(self.hass, self.config_entry)
-        selectors = {
-            CONF_MODEL: _model_selector(self._models),
-            **dict.fromkeys(DEFAULT_SWITCHES, BooleanSelector()),
-            **dict.fromkeys(DEFAULT_PRICES, PRICE_SELECTOR),
-        }
+            return self.async_create_entry(data=user_input)
+        await async_refresh_voices(self.hass)
         now = get_settings(self.config_entry)
+        selectors = {
+            CONF_VOICE: _voice_selector(async_get_voices(self.hass, now[CONF_VOICE])),
+            **dict.fromkeys(DEFAULT_SWITCHES, BooleanSelector()),
+            CONF_PRICE: PRICE_SELECTOR,
+        }
         fields = {
             vol.Required(name, default=now[name]): selector
             for name, selector in selectors.items()

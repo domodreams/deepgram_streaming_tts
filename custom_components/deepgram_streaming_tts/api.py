@@ -1,7 +1,7 @@
-"""What Deepgram says about the account and the models.
+"""What Deepgram says about the account.
 
-Nothing here is needed to transcribe. A key made only for transcribing cannot
-read these figures: that is normal, not an error.
+Nothing here is needed to speak. A key made only for that cannot read these
+figures: that is normal, not an error.
 """
 
 from __future__ import annotations
@@ -14,24 +14,17 @@ import time
 from typing import Any
 
 import aiohttp
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
 from .client import USER_AGENT, DeepgramError
-from .const import CONF_MODEL, DOMAIN, SUPPORTED_LANGUAGES, get_languages, get_settings
 
 _LOGGER = logging.getLogger(__name__)
 
 API_URL = "https://api.deepgram.com/v1"
 TIMEOUT = aiohttp.ClientTimeout(total=10)
 FIGURES_MAX_AGE = 600
-
-MODELS_TIMEOUT = aiohttp.ClientTimeout(total=5)
-MODELS_MAX_AGE = 3600
-MODELS_KEY = f"{DOMAIN}_models"
-ARCHITECTURES = tuple(SUPPORTED_LANGUAGES)  # what the client is known to work with
 
 PROJECTS = "projects"
 REQUESTS = "requests"
@@ -189,58 +182,3 @@ class DeepgramAccount:
         except (KeyError, TypeError, AttributeError):
             pass
         return figures
-
-
-def _parse_models(data: Any) -> dict[str, list[str]]:
-    """Return the languages of the models that do both live audio and recordings.
-
-    Each model is in the list more than once: by version, and separately for
-    live audio (streaming) and for recordings (batch).
-    """
-    found: dict[str, dict[str, set[str]]] = {}
-    for item in data["stt"]:
-        name = item.get("canonical_name")
-        if (
-            item.get("architecture") not in ARCHITECTURES
-            or not isinstance(name, str)
-            or not SAFE_NAME.fullmatch(name)
-            or name.endswith("-general")  # the same as nova-3 and nova-2
-        ):
-            continue
-        codes = {str(code).split("-")[0] for code in item.get("languages") or ()}
-        for way in ("streaming", "batch"):
-            if item.get(way):
-                found.setdefault(name, {}).setdefault(way, set()).update(codes)
-    models = {
-        name: sorted(ways.get("streaming", set()) & ways.get("batch", set()) - {"multi"})
-        for name, ways in sorted(found.items())
-    }
-    return {name: languages for name, languages in models.items() if languages}
-
-
-async def async_get_models(
-    hass: HomeAssistant, entry: ConfigEntry
-) -> dict[str, list[str]]:
-    """Return the models to choose from, with their languages.
-
-    Without an answer from Deepgram: the fixed ones and the one in use.
-    """
-    read_at, listed = hass.data.get(MODELS_KEY, (0.0, {}))
-    if not listed or time.monotonic() - read_at > MODELS_MAX_AGE:
-        try:
-            async with async_get_clientsession(hass).get(
-                f"{API_URL}/models",
-                headers={"User-Agent": USER_AGENT},
-                timeout=MODELS_TIMEOUT,
-            ) as response:
-                response.raise_for_status()
-                listed = _parse_models(await response.json(content_type=None))
-            hass.data[MODELS_KEY] = (time.monotonic(), listed)
-        except Exception as err:  # noqa: BLE001 - the list is only a convenience
-            _LOGGER.debug("List of the models not read (%s)", type(err).__name__)
-    settings = get_settings(entry)
-    models = {name: list(codes) for name, codes in SUPPORTED_LANGUAGES.items()}
-    for name, codes in listed.items():
-        models.setdefault(name, codes)
-    models.setdefault(settings[CONF_MODEL], get_languages(settings))
-    return models

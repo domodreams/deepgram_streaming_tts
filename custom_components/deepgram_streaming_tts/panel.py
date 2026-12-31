@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
@@ -11,23 +12,24 @@ from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.loader import async_get_integration
 
-from .api import async_get_models
+from .client import Record, voice_language, wav_header
 from .const import (
     CONF_HISTORY,
-    CONF_LANGUAGES,
-    CONF_MODEL,
     CONF_SAVE_AUDIO,
     CONF_SIDEBAR,
+    CONF_VOICE,
     DOMAIN,
     PANEL_URL,
+    SAMPLES,
     get_settings,
-    model_options,
 )
 from .history import SIGNAL, TURN_ID, History
+from .tts import async_speak
+from .voices import async_get_voices, async_refresh_voices
 
 PANEL_ELEMENT = "deepgram-streaming-tts-panel"
 SCRIPT_URL = f"/{DOMAIN}/panel.js"
@@ -47,8 +49,9 @@ async def async_setup_page(hass: HomeAssistant) -> None:
         ws_audio,
         ws_clear,
         ws_delete,
-        ws_models,
-        ws_set_model,
+        ws_voices,
+        ws_set_voice,
+        ws_try,
         ws_account,
     ):
         websocket_api.async_register_command(hass, command)
@@ -62,8 +65,8 @@ async def async_add_panel(hass: HomeAssistant, entry: ConfigEntry) -> None:
     frontend.async_register_built_in_panel(
         hass,
         component_name="custom",
-        sidebar_title="Deepgram" if get_settings(entry)[CONF_SIDEBAR] else None,
-        sidebar_icon="mdi:waveform",
+        sidebar_title="Deepgram TTS" if get_settings(entry)[CONF_SIDEBAR] else None,
+        sidebar_icon="mdi:account-voice",
         frontend_url_path=PANEL_URL,
         config={
             "_panel_custom": {
@@ -110,7 +113,7 @@ def ws_list(
     entry, history = _find(hass, connection, msg)
     if entry:
         settings = get_settings(entry)
-        names = (CONF_MODEL, CONF_HISTORY, CONF_SAVE_AUDIO)
+        names = (CONF_VOICE, CONF_HISTORY, CONF_SAVE_AUDIO)
         connection.send_result(
             msg["id"],
             {
@@ -150,7 +153,7 @@ async def ws_audio(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return the recording of a turn."""
+    """Return the saved audio of a turn."""
     entry, history = _find(hass, connection, msg)
     if not entry:
         return
@@ -195,72 +198,94 @@ async def ws_delete(
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "No such turn")
 
 
-@callback
-def _pipelines(hass: HomeAssistant, entry: ConfigEntry) -> list[tuple[str, str]]:
-    """Return name and language of the assistants that use our entity."""
-    if "assist_pipeline" not in hass.config.components:
-        return []
-    from homeassistant.components.assist_pipeline import async_get_pipelines
-
-    entity_id = er.async_get(hass).async_get_entity_id(
-        "stt", DOMAIN, f"{entry.entry_id}_stt"
-    )
-    return [
-        (pipeline.name, pipeline.stt_language or pipeline.language)
-        for pipeline in async_get_pipelines(hass)
-        if entity_id and pipeline.stt_engine == entity_id
-    ]
-
-
-@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/models"})
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/voices"})
 @websocket_api.require_admin
 @websocket_api.async_response
-async def ws_models(
+async def ws_voices(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return the models and, for each, the assistants whose language it lacks."""
+    """Return the voices to choose from."""
     entry, _ = _find(hass, connection, msg)
     if not entry:
         return
-    models = await async_get_models(hass, entry)
-    pipelines = _pipelines(hass, entry)
+    await async_refresh_voices(hass)
+    voices = async_get_voices(hass, get_settings(entry)[CONF_VOICE])
     connection.send_result(
         msg["id"],
         [
             {
-                "model": model,
-                "lost": [name for name, language in pipelines if language not in languages],
+                "voice": name,
+                "label": voice["label"],
+                "language": voice_language(name),
             }
-            for model, languages in models.items()
+            for name, voice in voices.items()
         ],
     )
 
 
+@callback
+def _find_voice(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> tuple[ConfigEntry, str] | tuple[None, None]:
+    """Return the entry and the voice asked for, or answer what is missing."""
+    entry, _ = _find(hass, connection, msg)
+    if not entry:
+        return None, None
+    if msg["voice"] not in async_get_voices(hass, get_settings(entry)[CONF_VOICE]):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown voice")
+        return None, None
+    return entry, msg["voice"]
+
+
 @websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/set_model", vol.Required("model"): str}
+    {vol.Required("type"): f"{DOMAIN}/set_voice", vol.Required("voice"): str}
 )
 @websocket_api.require_admin
-@websocket_api.async_response
-async def ws_set_model(
+@callback
+def ws_set_voice(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Change the model, from the next command on."""
-    entry, _ = _find(hass, connection, msg)
+    """Change the default voice, from the next text on."""
+    entry, voice = _find_voice(hass, connection, msg)
+    if entry:
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_VOICE: voice}
+        )
+        connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/try", vol.Required("voice"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_try(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Speak a short sentence with a voice. It costs like any other text."""
+    entry, voice = _find_voice(hass, connection, msg)
     if not entry:
         return
-    models = await async_get_models(hass, entry)
-    if msg["model"] not in models:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown model")
+
+    async def sample() -> AsyncGenerator[str]:
+        yield SAMPLES.get(voice_language(voice), SAMPLES["en"])
+
+    speech = async_speak(hass, entry, sample(), voice, Record())
+    try:
+        audio = b"".join([chunk async for chunk in speech])
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
         return
-    options = {name: entry.options[name] for name in entry.options if name != CONF_LANGUAGES}
-    hass.config_entries.async_update_entry(
-        entry, options=options | model_options(msg["model"], models)
-    )
-    connection.send_result(msg["id"])
+    wav = wav_header(len(audio)) + audio
+    connection.send_result(msg["id"], {"wav": base64.b64encode(wav).decode()})
 
 
 @websocket_api.websocket_command(

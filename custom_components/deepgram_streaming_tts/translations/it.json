@@ -4,18 +4,18 @@
     "step": {
       "user": {
         "title": "Collegamento a Deepgram",
-        "description": "Inserisci la tua chiave API di Deepgram. Quello che dici ad Assist viene inviato a Deepgram mentre parli.",
+        "description": "Inserisci la tua chiave API di Deepgram. I testi che Home Assistant pronuncia vengono inviati a Deepgram.",
         "data": {
           "api_key": "Chiave API",
-          "model": "Modello"
+          "voice": "Voce predefinita"
         }
       },
       "reuse": {
         "title": "Collegamento a Deepgram",
-        "description": "Deepgram Speech-to-Text è già configurato qui. Lascia vuota la chiave API per copiare quella che usa ora, oppure inseriscine un'altra. Quello che dici ad Assist viene inviato a Deepgram mentre parli.",
+        "description": "Un'altra integrazione Deepgram è già configurata qui. Lascia vuota la chiave API per copiare quella che usa ora, oppure inseriscine un'altra. I testi che Home Assistant pronuncia vengono inviati a Deepgram.",
         "data": {
           "api_key": "Chiave API (facoltativa)",
-          "model": "Modello"
+          "voice": "Voce predefinita"
         }
       },
       "reconfigure": {
@@ -47,25 +47,20 @@
   "options": {
     "step": {
       "init": {
-        "title": "Opzioni di trascrizione",
-        "description": "Il modello e le prime tre opzioni valgono per tutto quello che dici ad Assist. [Apri la cronologia e i costi]({page}).",
+        "title": "Opzioni della voce",
+        "description": "La voce predefinita si usa dove non ne è scelta un'altra. Un assistente con una sua voce la mantiene. [Apri la cronologia e i costi]({page}).",
         "data": {
-          "model": "Modello",
-          "smart_format": "Formattazione intelligente",
-          "punctuate": "Punteggiatura",
-          "numerals": "Numeri in cifre",
+          "voice": "Voce predefinita",
           "history": "Conserva la cronologia",
           "save_audio": "Salva l'audio",
           "sidebar": "Mostra la pagina nella barra laterale",
-          "price_live": "Prezzo dell'audio dal vivo",
-          "price_recorded": "Prezzo delle registrazioni"
+          "price": "Prezzo di 1000 caratteri"
         },
         "data_description": {
-          "history": "Testi e dati degli ultimi 200 comandi, in Home Assistant. Se la disattivi, quello che era salvato viene cancellato, audio compreso.",
-          "save_audio": "Registra le voci di casa sul disco di Home Assistant: gli ultimi 50 comandi. Serve la cronologia. Se la disattivi, l'audio salvato viene cancellato.",
+          "history": "Gli ultimi 200 testi pronunciati e i loro dati, in Home Assistant. Se la disattivi, quello che era salvato viene cancellato, audio compreso.",
+          "save_audio": "Conserva l'audio degli ultimi 50 testi sul disco di Home Assistant. Serve la cronologia. Se la disattivi, l'audio salvato viene cancellato.",
           "sidebar": "Se disattivata, la pagina resta all'indirizzo /deepgram-streaming-tts.",
-          "price_live": "Per la stima dei costi. Il valore iniziale è il prezzo di listino di Nova-3 con una sola lingua; il tuo può essere diverso.",
-          "price_recorded": "Come sopra, per i comandi inviati di nuovo come registrazione."
+          "price": "Per la stima dei costi. Il valore iniziale è il prezzo di listino di Aura-2; il tuo può essere diverso."
         }
       }
     }

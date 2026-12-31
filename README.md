@@ -3,17 +3,16 @@
 [![Validate](https://github.com/domodreams/deepgram_streaming_tts/actions/workflows/validate.yml/badge.svg)](https://github.com/domodreams/deepgram_streaming_tts/actions/workflows/validate.yml)
 [![Marketplace or HACS: custom repository](https://img.shields.io/badge/Marketplace%20%2F%20HACS-custom%20repository-41BDF5.svg)](#installation)
 
-Speech-to-text for Home Assistant Assist with [Deepgram](https://deepgram.com). The audio is sent to
-Deepgram while you speak, not uploaded at the end, so the text is ready shortly after your last word.
+Text-to-speech for Home Assistant with [Deepgram](https://deepgram.com) Aura. Each sentence is sent to
+Deepgram as soon as it is written, and its audio is passed on while it arrives. A long answer of a
+language model starts to be spoken while the model is still writing.
 
-In our test, with six short Italian commands in a synthetic voice, repeated three times:
+The Aura voices sometimes stop in the middle of the last word when a sentence ends with a number, a date
+or a time. This integration notices, and asks for that sentence again. See
+[Sentences that end with a number](#sentences-that-end-with-a-number).
 
-| From the end of the audio to the text | Median | Slowest |
-|---|---|---|
-| Recording uploaded at the end | 1.5 s | 5.0 s |
-| This integration | 0.2 s | 0.3 s |
-
-Your figures depend on your connection.
+For the other direction there is a companion:
+[Deepgram Streaming STT](https://github.com/domodreams/deepgram_streaming_stt), speech-to-text.
 
 ## Requirements
 
@@ -50,54 +49,62 @@ Home Assistant.
 
 ## Setup
 
-1. *Settings > Devices & services > Add integration > Deepgram Streaming TTS*, then enter the API key.
-   If [ha-deepgram-stt](https://github.com/devqcf/ha-deepgram-stt) is already set up, you can leave the
+1. *Settings > Devices & services > Add integration > Deepgram Streaming TTS*, then enter the API key and
+   choose the default voice. If Deepgram Streaming STT,
+   [ha-deepgram-tts](https://github.com/alceasan/ha-deepgram-tts) or
+   [ha-deepgram-stt](https://github.com/devqcf/ha-deepgram-stt) is already set up, you can leave the
    key empty: the one it uses at that moment is copied.
 2. *Settings > Voice assistants*, open your assistant and choose *Deepgram Streaming* as
-   speech-to-text. If it is not in the list, check that the language of the assistant is one the
-   chosen model supports.
+   text-to-speech, with a language and a voice.
+
+In an automation, use the action *Text-to-speech: Speak* (`tts.speak`) with the entity
+`tts.deepgram_streaming`:
+
+```yaml
+action: tts.speak
+target:
+  entity_id: tts.deepgram_streaming
+data:
+  media_player_entity_id: media_player.kitchen
+  message: The washing machine has finished.
+  options:
+    voice: aura-2-draco-en  # only for another voice than the default one
+```
 
 ## Options
 
 | Option | Default | Notes |
 |---|---|---|
-| Model | Nova-3 | See [Models](#models) |
-| Smart formatting | off | Turns a pause into a full stop |
-| Punctuation | off | Turns a pause into a full stop |
-| Numbers as digits | on | "twenty one" becomes "21" |
-| Keep the history | on | Texts and figures of the last 200 commands. Turning it off deletes what was saved, audio included |
-| Save the audio | off | Records the voices of the house on the disk of Home Assistant, for the last 50 commands. Turning it off deletes the saved audio |
+| Default voice | one of the language of Home Assistant | Used where no other is chosen. An assistant with a voice of its own keeps it |
+| Keep the history | on | Texts and figures of the last 200 requests. Turning it off deletes what was saved, audio included |
+| Save the audio | off | Keeps the audio of the last 50 requests on the disk of Home Assistant. Turning it off deletes the saved audio |
 | Show the page in the sidebar | on | See [The page](#the-page) |
-| Price of live audio | 0.0077 | USD per minute, for the estimate of the costs |
-| Price of recordings | 0.0043 | USD per minute, for commands sent again as a recording |
+| Price of 1000 characters | 0.030 | USD, for the estimate of the costs |
 
-With a full stop in the middle ("living room. To 21 degrees") Home Assistant may not recognize the
-command. This is why the first two are off. Turn them on if your conversation agent copes with
-punctuation, as language models do.
-
-### Models
-
-Nova-3 and Nova-2 are always there. The others come from Deepgram's public list: those of the same two
-families that do both live audio and recordings, for example Nova-3-medical. Many of them have only a
-few languages. An assistant whose language the model lacks loses this speech-to-text engine; the page
-warns you before the change, and names the assistants.
+The voices come from Deepgram's public list: Aura 2 and the older Aura. Until that list has been read
+once there are a few built in, at least one for each language. If a text is in a language that the
+default voice does not speak, a voice of that language is used.
 
 ## The page
 
-![The Deepgram page, with this month's figures, the model and the list of commands](https://raw.githubusercontent.com/domodreams/deepgram_streaming_tts/main/images/page.png)
+![The Deepgram TTS page, with this month's figures, the default voice and the list of the spoken texts](https://raw.githubusercontent.com/domodreams/deepgram_streaming_tts/main/images/page.png)
 
-*The commands and the figures in the picture are made up.*
+*The texts and the figures in the picture are made up.*
 
-The *Deepgram* page, in the sidebar, is for administrators only. It shows:
+The *Deepgram TTS* page, in the sidebar, is for administrators only. It shows:
 
-- this month: commands, minutes, cost, failures and the median wait from the end of the audio to the
-  text (of the commands still in the list);
-- the choice of the model, which applies from the next command;
-- the last 200 commands, with what was sent, what came back, how sure Deepgram was of each word, and
-  the recording if you save the audio. *Only problems* leaves the commands that failed, are empty,
-  were sent again as a recording, or have a low confidence.
+- this month: texts, characters, audio, cost, failures, how many times a sentence was asked again because
+  its audio was cut, and the median time to the first audio (of the texts still in the list);
+- the choice of the default voice, which applies from the next text. *Try* speaks a short sentence in
+  your browser with the voice selected; it costs a few characters, like any other text;
+- the last 200 texts, with the voice, the times, the sentences, what was asked again, the errors, and
+  the audio if you save it. *Only problems* leaves the texts that failed, are incomplete, or have an
+  end that may still be cut.
 
-The monthly totals are kept for 24 months, also when their commands are no longer in the list.
+The monthly totals are kept for 24 months, also when their texts are no longer in the list.
+
+Home Assistant keeps the audio of what it has spoken and uses it again for the same text and voice. Those
+repeats do not reach Deepgram: they cost nothing and are not on this page.
 
 The gear button opens the options of the integration and lets you change the API key.
 
@@ -107,61 +114,82 @@ of your Home Assistant, or use it as the navigation path of a dashboard button.
 
 ### Costs
 
-Deepgram charges for the length of the audio. Each command gets an estimate: the seconds sent, at the
-prices in the options. The default prices are Deepgram's regular list prices of Nova-3 with one
-language. Yours may differ with the model, the plan or a promotion. When the live connection breaks
-and the recording is sent, both are counted, because both can be charged.
+Deepgram charges for the characters of the text. Each text gets an estimate: the characters sent, at the
+price in the options. The default is Deepgram's regular list price of Aura-2 when this was written:
+check [yours](https://deepgram.com/pricing), which may differ with the voice, the plan or a promotion.
+A sentence that is asked again is counted again, because Deepgram can charge for it again.
 
 With these permissions on the API key, the page shows Deepgram's own figures:
 
 | Permission | What it adds |
 |---|---|
-| `usage:read` | The real cost of each command, which replaces the estimate, and the use of the project this month |
+| `usage:read` | The real cost of each text, which replaces the estimate, and the use of the project this month |
 | `billing:read` | The balance and what the project spent this month |
 
 Without them the page says which one is missing, and everything else works. After changing the
 permissions of the key, press the refresh button on the page. The figures of the project include every
-use of it, for example text-to-speech.
+use of it, for example speech-to-text.
 
 ## How it behaves
 
-- Home Assistant decides when you have finished speaking, not this integration. If a command is cut
-  at a pause, or listening goes on because of a television, changing the speech-to-text engine does
-  not help.
-- The text is made of all the final pieces Deepgram sends.
-- If the live connection fails, the same audio is sent again as a recording.
+- The first sentence is sent at once. Up to two more are prepared while one is being spoken, and they are
+  always played in order.
+- Markdown signs and emojis are left out. Numbers and times go to the Italian voices written as words.
+- How much you gain depends on the player. One that plays while it downloads, like the voice satellites,
+  starts early. One that wants the whole file first waits for the end anyway. Before Home Assistant
+  2026.9 the conversion to MP3 needs about five seconds of audio before it gives the first bytes.
+- If a request fails before any audio, it is repeated once. If a sentence fails halfway or cannot be
+  spoken, the others are spoken all the same, and the page marks the text as incomplete.
+- Home Assistant may keep an incomplete text too, and repeat it as it is. The action
+  *Text-to-speech: Clear TTS cache* (`tts.clear_cache`) makes it ask again.
 - If Deepgram rejects the key, Home Assistant asks for a new one. To change a key that works:
   *Settings > Devices & services > Deepgram Streaming TTS*, three-dot menu of the entry, *Reconfigure*, or the
   gear button of the page.
 
+### Sentences that end with a number
+
+A whole sentence fades out; one that was cut is still loud in its last instant. When there is a number
+among the last four words, the sentence is kept until its audio is complete and this is checked. If it is
+cut, it is asked again, up to three more times, and the best one is used.
+
+So a text whose first sentence ends with a number starts a little later, and more so when it has to be
+asked again. Other sentences are played while they arrive, and are not asked again. If every attempt is
+cut, the last hundredth of a second is softened and the page says *end may be cut*.
+
 ## Privacy
 
-What you say to Assist is sent to Deepgram, in the cloud. The text and the key are never logged.
+What Home Assistant speaks is sent to Deepgram, in the cloud. This integration never logs the text or the
+key; Home Assistant itself writes the text in its log when a request fails.
 
 On the disk of Home Assistant:
 
-- The text of the last 200 commands is saved by default, in `.storage`.
-- The audio is not saved unless you turn it on. Then the last 50 commands, up to 60 seconds each, are in
-  `deepgram_streaming_tts/audio` in the configuration folder. In Home Assistant
+- The text of the last 200 requests is saved by default, in `.storage`. It can be private: messages,
+  names, appointments. *Keep the history* turns this off.
+- The audio is not saved by this integration unless you turn it on. Then the last 50 requests, up to
+  60 seconds each, are in `deepgram_streaming_tts/audio` in the configuration folder. In Home Assistant
   only administrators can play them; who can read that folder can open them too.
 - Both are part of the Home Assistant backups.
+- Home Assistant keeps its own copy of the audio it has spoken, in the folder `tts`, with every
+  text-to-speech engine. `tts.clear_cache` empties it.
 
-To delete: *Clear* on the page deletes commands, totals and audio; each command can also be deleted by
-itself (the totals stay). Turning off the option deletes what it had saved, and removing the integration
-deletes everything. Backups made before keep their copy.
+To delete: *Clear* on the page deletes texts, totals and audio; each text can also be deleted by itself
+(the totals stay). Turning off the option deletes what it had saved, and removing the integration deletes
+everything it saved. Backups made before keep their copy.
 
 ## Troubleshooting
 
-The entity shows the figures of the last command, empty if it failed:
+The entity shows the figures of the last request that reached Deepgram:
 
 | Attribute | Meaning |
 |---|---|
-| `last_path` | `streaming`, or `fallback` if the recording was sent |
-| `last_connect_ms` | Time to open the connection, empty if it never opened |
-| `last_finish_ms` | From the end of the audio to the text |
+| `last_first_audio_ms` | From the first request to the first audio, empty if there was none |
+| `last_total_ms` | From the first request to the end |
 | `last_audio_s` | Length of the audio |
+| `last_sentences` | Sentences sent |
+| `last_repeats` | Times a sentence was asked again because its audio was cut |
+| `last_cuts` | Sentences whose end may still be cut |
 
-For one log line per command, add this to `configuration.yaml`:
+For one log line per request, add this to `configuration.yaml`:
 
 ```yaml
 logger:
@@ -173,8 +201,8 @@ Problems and requests: [issues](https://github.com/domodreams/deepgram_streaming
 
 ## Credits and licence
 
-MIT, see [LICENSE](https://github.com/domodreams/deepgram_streaming_tts/blob/main/LICENSE). The language
-lists, the shape of the config flow and some strings are adapted from
+MIT, see [LICENSE](https://github.com/domodreams/deepgram_streaming_tts/blob/main/LICENSE). The shape of the
+config flow and some strings are adapted from
 [ha-deepgram-stt](https://github.com/devqcf/ha-deepgram-stt) by devqcf, also MIT: see
 [NOTICE](https://github.com/domodreams/deepgram_streaming_tts/blob/main/custom_components/deepgram_streaming_tts/NOTICE).
 

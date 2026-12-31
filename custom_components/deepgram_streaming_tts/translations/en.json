@@ -4,18 +4,18 @@
     "step": {
       "user": {
         "title": "Connect to Deepgram",
-        "description": "Enter your Deepgram API key. What you say to Assist is sent to Deepgram while you speak.",
+        "description": "Enter your Deepgram API key. The texts that Home Assistant speaks are sent to Deepgram.",
         "data": {
           "api_key": "API key",
-          "model": "Model"
+          "voice": "Default voice"
         }
       },
       "reuse": {
         "title": "Connect to Deepgram",
-        "description": "Deepgram Speech-to-Text is already set up here. Leave the API key empty to copy the one it uses now, or enter another. What you say to Assist is sent to Deepgram while you speak.",
+        "description": "Another Deepgram integration is already set up here. Leave the API key empty to copy the one it uses now, or enter another. The texts that Home Assistant speaks are sent to Deepgram.",
         "data": {
           "api_key": "API key (optional)",
-          "model": "Model"
+          "voice": "Default voice"
         }
       },
       "reconfigure": {
@@ -47,25 +47,20 @@
   "options": {
     "step": {
       "init": {
-        "title": "Transcription options",
-        "description": "The model and the first three options apply to everything you say to Assist. [Open the history and the costs]({page}).",
+        "title": "Speech options",
+        "description": "The default voice is used where no other is chosen. An assistant with a voice of its own keeps it. [Open the history and the costs]({page}).",
         "data": {
-          "model": "Model",
-          "smart_format": "Smart formatting",
-          "punctuate": "Punctuation",
-          "numerals": "Numbers as digits",
+          "voice": "Default voice",
           "history": "Keep the history",
           "save_audio": "Save the audio",
           "sidebar": "Show the page in the sidebar",
-          "price_live": "Price of live audio",
-          "price_recorded": "Price of recordings"
+          "price": "Price of 1000 characters"
         },
         "data_description": {
-          "history": "The texts and figures of the last 200 commands, in Home Assistant. Turning this off deletes what was saved, audio included.",
-          "save_audio": "Records the voices of the house on the disk of Home Assistant: the last 50 commands. Needs the history. Turning this off deletes the saved audio.",
+          "history": "The last 200 spoken texts and their figures, in Home Assistant. Turning this off deletes what was saved, audio included.",
+          "save_audio": "Keeps the audio of the last 50 texts on the disk of Home Assistant. Needs the history. Turning this off deletes the saved audio.",
           "sidebar": "When off, the page stays at /deepgram-streaming-tts.",
-          "price_live": "For the estimate of the costs. The default is the list price of Nova-3 with one language; yours may differ.",
-          "price_recorded": "As above, for commands sent again as a recording."
+          "price": "For the estimate of the costs. The default is the list price of Aura-2; yours may differ."
         }
       }
     }

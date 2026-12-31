@@ -1,6 +1,6 @@
-"""Deepgram Streaming TTS against a made-up Deepgram on this machine.
+"""The client of Deepgram Streaming TTS against a made-up Deepgram on this machine.
 
-The client needs only pytest and aiohttp:
+It needs only pytest and aiohttp:
 
     uv run --no-project --python 3.13 --with pytest --with aiohttp python -m pytest tests/client
 
@@ -8,17 +8,16 @@ The part inside Home Assistant is in tests/integration.
 """
 
 import asyncio
-import importlib.util
+import importlib
 import io
-import json
 import logging
 import pathlib
 import sys
 import time
+import types
 import unittest
 import wave
 from contextlib import aclosing
-from dataclasses import asdict
 
 import pytest
 
@@ -29,14 +28,15 @@ except ImportError:  # SkipTest is understood by pytest and by unittest discover
     raise unittest.SkipTest("needs aiohttp") from None
 
 HERE = pathlib.Path(__file__).parents[2] / "custom_components/deepgram_streaming_tts"
-spec = importlib.util.spec_from_file_location("deepgram_client", HERE / "client.py")
-dg = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = dg  # dataclasses look their module up
-spec.loader.exec_module(dg)
+package = types.ModuleType("deepgram_client")  # without its __init__, which needs Home Assistant
+package.__path__ = [str(HERE)]
+sys.modules[package.__name__] = package
+dg = importlib.import_module("deepgram_client.client")
+text = importlib.import_module("deepgram_client.text")
+italian = importlib.import_module("deepgram_client.italian")
 
 KEY = "k3y-of-the-tests"
-OPTIONS = dg.Options(model="nova-3", language="it")
-CHUNK = 320  # 10 ms, as the pipeline sends them
+VOICE = "aura-2-livia-it"
 
 
 @pytest.fixture(autouse=True)
@@ -49,557 +49,551 @@ def _sockets():
     pytest_socket.enable_socket()
 
 
-def sound(seconds):
-    """Audio in which every sample is different, so a gap or a swap shows."""
-    count = int(dg.SAMPLE_RATE * seconds)
-    return b"".join((n % 65536).to_bytes(2, "little") for n in range(count))
-
-
-def results(text, final=True, confidence=None):
-    alternative = {"transcript": text}
-    if confidence is not None:
-        words = [{"word": word, "confidence": confidence} for word in text.split()]
-        alternative |= {"confidence": confidence, "words": words}
-    return {
-        "type": "Results",
-        "is_final": final,
-        "speech_final": final,
-        "channel": {"alternatives": [alternative]},
-        "metadata": {"request_id": "live-from-results"},
-    }
+def sound(mark, end=0, seconds=0.3):
+    """Audio at the level `mark`, whose last 100 ms are at the level `end`."""
+    tail = dg.SAMPLE_RATE // 10
+    body = mark.to_bytes(2, "little") * (int(dg.SAMPLE_RATE * seconds) - tail)
+    return body + end.to_bytes(2, "little") * tail
 
 
 class FakeDeepgram:
-    """Both endpoints. The behaviour of the live one is set by the attributes."""
+    """Answers each text with what `answers` has for it, one after the other.
+
+    An answer is a sound, a status, or a function that writes the response.
+    """
 
     def __init__(self):
-        self.during = []  # sent at the first audio
-        self.after = []  # sent after CloseStream
-        self.handshake_status = 101
-        self.handshake_delay = 0
-        self.drop_after = None  # bytes of audio, then the line goes dead
-        self.close_code = 1000
-        self.end = True  # Metadata and close after CloseStream
-        self.recorded = "dalla registrazione"
-        self.recorded_status = 200
-        self.frames = []  # sizes of audio messages and types of text ones
-        self.audio = b""
-        self.query = self.auth = None
-        self.posts = []
-        self.live_closed = asyncio.Event()
+        self.answers = {}
+        self.asked = []
+        self.requests = []
+        self.running = self.most = 0
+        self.dropped = 0
 
-    async def live(self, request):
-        self.query, self.auth = dict(request.query), request.headers["Authorization"]
-        await asyncio.sleep(self.handshake_delay)
-        headers = {"dg-request-id": "live-from-headers"}
-        if self.handshake_status != 101:
-            return web.Response(status=self.handshake_status, headers=headers)
-        ws = web.WebSocketResponse()
-        ws.headers.update(headers)
-        await ws.prepare(request)
+    async def speak(self, request):
+        said = (await request.json())["text"]
+        self.requests.append((dict(request.query), request.headers["Authorization"]))
+        turn = self.asked.count(said)
+        self.asked.append(said)
+        answers = self.answers.get(said, [sound(1000)])
+        answer = answers[min(turn, len(answers) - 1)]
+        if isinstance(answer, int):
+            return web.Response(status=answer, text="the body must not be shown")
+        response = web.StreamResponse(headers={"dg-request-id": f"id-{len(self.asked)}"})
+        self.running += 1
+        self.most = max(self.most, self.running)
         try:
-            async for message in ws:
-                if message.type is aiohttp.WSMsgType.BINARY:
-                    if not self.audio:
-                        for item in self.during:
-                            await ws.send_json(item)
-                    self.audio += message.data
-                    self.frames.append(len(message.data))
-                    if self.drop_after and len(self.audio) >= self.drop_after:
-                        request.transport.abort()
-                        return ws
-                    continue
-                kind = json.loads(message.data)["type"]
-                self.frames.append(kind)
-                if kind == "CloseStream":
-                    for item in self.after:
-                        await ws.send_json(item)
-                    if self.end:
-                        if self.close_code == 1000:
-                            await ws.send_json({"type": "Metadata"})
-                        await ws.close(code=self.close_code)
+            await response.prepare(request)
+            if callable(answer):
+                await answer(request, response)
+            else:
+                await response.write(answer)
+        except (asyncio.CancelledError, ConnectionError):
+            self.dropped += 1
+            raise
         finally:
-            self.live_closed.set()
-        return ws
-
-    async def post(self, request):
-        self.posts.append((dict(request.query), request.headers, await request.read()))
-        answer = {
-            "metadata": {"request_id": "recorded-id"},
-            "results": {"channels": [{"alternatives": [{"transcript": self.recorded}]}]},
-        }
-        return web.json_response(answer, status=self.recorded_status)
-
-    def posted_audio(self):
-        [(_, headers, body)] = self.posts
-        assert headers["Content-Type"] == "audio/wav"
-        with wave.open(io.BytesIO(body)) as wav:
-            assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 16000)
-            return wav.readframes(wav.getnframes())
+            self.running -= 1
+        return response
 
 
-async def speak(audio, pace=0.0005):
-    for start in range(0, len(audio), CHUNK):
-        await asyncio.sleep(pace)
-        yield audio[start : start + CHUNK]
-
-
-def run(scenario, **client_args):
-    """Run ``scenario(fake, client)`` and check that it leaves no task behind."""
+def run(work):
+    """Run a test with the made-up Deepgram and a client of it."""
 
     async def main():
         fake = FakeDeepgram()
         app = web.Application()
-        app.router.add_get("/v1/listen", fake.live)
-        app.router.add_post("/v1/listen", fake.post)
-        runner = web.AppRunner(app, shutdown_timeout=0.1)
+        app.router.add_post("/", fake.speak)
+        runner = web.AppRunner(app, shutdown_timeout=0.1, handler_cancellation=True)
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
-        address = f"127.0.0.1:{site._server.sockets[0].getsockname()[1]}/v1/listen"
+        port = site._server.sockets[0].getsockname()[1]
         try:
             async with aiohttp.ClientSession() as session:
-                client = dg.DeepgramClient(
-                    session,
-                    KEY,
-                    **{"live_url": f"ws://{address}", "recorded_url": f"http://{address}"}
-                    | client_args,
-                )
-                outcome = await scenario(fake, client)
-                assert own_tasks() == []
-                return outcome
+                client = dg.DeepgramClient(session, KEY, url=f"http://127.0.0.1:{port}/")
+                await asyncio.wait_for(work(fake, client), 20)
         finally:
             await runner.cleanup()
 
-    return asyncio.run(asyncio.wait_for(main(), 20))
+    asyncio.run(main())
 
 
-def own_tasks():
-    """Tasks still running code of the client."""
-    return [
-        task
-        for task in asyncio.all_tasks()
-        if getattr(task.get_coro(), "__qualname__", "").startswith("DeepgramClient")
-    ]
+async def pieces(*items, delay=0):
+    for item in items:
+        yield item
+        await asyncio.sleep(delay)
 
 
-async def turn(client, stream, options=OPTIONS):
-    """All partial texts, and the transcript."""
-    partials = []
-    async with aclosing(client.transcribe(stream, options)) as items:
-        async for item in items:
-            partials.append(item)
-    return partials[:-1], partials[-1]
+async def speak(client, *items, voice=VOICE, **options):
+    record = dg.Record(**options)
+    chunks = [chunk async for chunk in client.speak(pieces(*items), voice, record)]
+    return b"".join(chunks), record
 
 
-def test_every_final_piece_is_joined_and_progress_grows():
-    audio = sound(1.03)
-
-    async def scenario(fake, client):
-        fake.during = [
-            results("accendi", final=False),
-            results("Accendi la luce"),
-            results("", final=True),
-            results("in cu", final=False),
-        ]
-        fake.after = [results("in cucina"), results("e in sala.")]
-        partials, final = await turn(client, speak(audio))
-        assert final.text == "Accendi la luce in cucina e in sala."
-        assert final.path == dg.STREAMING
-        assert final.audio_s == 1.03
-        assert final.connect_ms is not None
-        assert 0 <= final.finish_ms < 1000
-        assert partials == [
-            "accendi",
-            "Accendi la luce",
-            "Accendi la luce in cu",
-            "Accendi la luce in cucina",
-            "Accendi la luce in cucina e in sala.",
-        ]
-        assert fake.audio == audio
-        assert fake.posts == []
-
-    run(scenario)
+# The audio
 
 
-def test_what_is_asked_and_in_which_order():
-    async def scenario(fake, client):
-        fake.after = [results("ciao")]
-        await turn(client, speak(sound(0.52)))
-        assert fake.auth == f"Token {KEY}"
-        assert fake.query == {
-            "model": "nova-3",
-            "language": "it",
-            "smart_format": "false",
-            "punctuate": "false",
-            "numerals": "true",
+def test_order_and_request():
+    async def work(fake, client):
+        async def slow(request, response):
+            await asyncio.sleep(0.2)
+            await response.write(sound(1000))
+
+        fake.answers = {"Prima frase.": [slow], "Seconda frase.": [sound(2000)]}
+        audio, record = await speak(
+            client, "Prima fra", "se. Seconda frase. Ter", "za frase.", keep_audio=True
+        )
+        assert audio == sound(1000) + sound(2000) + sound(1000)
+        assert record.audio == audio
+        query, authorization = fake.requests[0]
+        assert query == {
+            "model": VOICE,
             "encoding": "linear16",
-            "sample_rate": "16000",
-            "channels": "1",
-            "interim_results": "true",
-            "endpointing": "300",
+            "container": "none",
+            "sample_rate": "24000",
         }
-        # 50 ms at a time, the 20 ms left over, and only then the end, once
-        assert fake.frames == [1600] * 10 + [640, "CloseStream"]
+        assert authorization == f"Token {KEY}"
+        assert record.text == "Prima frase. Seconda frase. Terza frase."
+        assert (record.sentences, record.lost, record.repeats, record.cuts) == (3, 0, 0, 0)
+        assert record.characters == sum(map(len, fake.asked))
+        assert sorted(record.request_ids) == ["id-1", "id-2", "id-3"]
+        assert record.audio_s == 0.9
+        assert 200 <= record.first_ms <= record.total_ms
 
-    run(scenario)
-
-
-def test_interim_text_is_used_when_the_end_never_comes():
-    async def scenario(fake, client):
-        fake.during = [results("spegni"), results("tutto", final=False)]
-        fake.end = False
-        _, final = await turn(client, speak(sound(0.2)))
-        assert (final.text, final.path) == ("spegni tutto", dg.STREAMING)
-        assert final.finish_ms >= 300
-
-    run(scenario, finish_timeout=0.3)
+    run(work)
 
 
-def test_no_answer_at_all_sends_the_recording():
-    audio = sound(0.2)
+def test_an_ordinary_sentence_is_heard_while_it_arrives():
+    async def work(fake, client):
+        go_on = asyncio.Event()
 
-    async def scenario(fake, client):
-        fake.end = False
-        _, final = await turn(client, speak(audio))
-        assert (final.text, final.path) == (fake.recorded, dg.FALLBACK)
-        assert fake.posted_audio() == audio
+        async def halfway(request, response):
+            await response.write(sound(1000))
+            await go_on.wait()
+            await response.write(sound(2000))
 
-    run(scenario, finish_timeout=0.2)
+        fake.answers = {"Buongiorno a tutti.": [halfway]}
+        async with aclosing(client.speak(pieces("Buongiorno a tutti."), VOICE)) as speech:
+            first = await asyncio.wait_for(anext(speech), 5)
+            assert not go_on.is_set() and first
+            go_on.set()
+            rest = b"".join([chunk async for chunk in speech])
+        assert first + rest == sound(1000) + sound(2000)
 
-
-def test_nothing_is_lost_while_connecting():
-    audio = sound(0.5)
-
-    async def scenario(fake, client):
-        fake.handshake_delay = 0.6  # the person has already finished
-        fake.after = [results("tutto")]
-        _, final = await turn(client, speak(audio))
-        assert (final.text, final.path) == ("tutto", dg.STREAMING)
-        assert final.connect_ms >= 590
-        assert fake.audio == audio
-
-    run(scenario)
+    run(work)
 
 
-def test_dropped_line_sends_the_whole_recording():
-    audio = sound(1)
+def test_the_first_sentence_does_not_wait_for_the_text():
+    async def work(fake, client):
+        written = asyncio.Event()
 
-    async def scenario(fake, client):
-        fake.during = [results("a metà")]
-        fake.drop_after = 9600
-        _, final = await turn(client, speak(audio))
-        assert (final.text, final.path) == (fake.recorded, dg.FALLBACK)
-        assert final.connect_ms is not None
-        assert fake.posted_audio() == audio
-        assert fake.posts[0][0] == OPTIONS.params()
+        async def text_still_coming():
+            yield "Buongiorno a tutti. E poi"
+            await written.wait()
+            yield " altro."
 
-    run(scenario)
+        async with aclosing(client.speak(text_still_coming(), VOICE)) as speech:
+            assert await asyncio.wait_for(anext(speech), 5)
+            written.set()
+            assert [chunk async for chunk in speech]
 
-
-def test_server_error_at_the_end_sends_the_recording():
-    async def scenario(fake, client):
-        fake.after = [results("solo una parte")]
-        fake.close_code = 1011
-        _, final = await turn(client, speak(sound(0.2)))
-        assert (final.text, final.path) == (fake.recorded, dg.FALLBACK)
-
-    run(scenario)
+    run(work)
 
 
-@pytest.mark.parametrize("status", [400, 429, 503])
-def test_refused_connection_sends_the_recording(status):
-    audio = sound(0.3)
+def test_look_ahead_is_bounded():
+    async def work(fake, client):
+        async def slow(request, response):
+            await asyncio.sleep(0.05)
+            await response.write(sound(1000))
 
-    async def scenario(fake, client):
-        fake.handshake_status = status
-        _, final = await turn(client, speak(audio))
-        assert (final.text, final.path) == (fake.recorded, dg.FALLBACK)
-        assert final.connect_ms is None
-        assert fake.posted_audio() == audio
+        names = "uva mela pera fico kiwi noce lime pesca".split()
+        fake.answers = {f"Frase {name}.": [slow] for name in names}
+        speech = client.speak(pieces(" ".join(f"Frase {name}." for name in names)), VOICE)
+        async with aclosing(speech):
+            await anext(speech)
+            await asyncio.sleep(0.4)  # whoever listens is slow
+            assert len(fake.asked) <= 2 + dg.LOOK_AHEAD
+            [_ async for _ in speech]
+        assert sorted(fake.asked) == sorted(fake.answers)
+        assert fake.most <= 1 + dg.LOOK_AHEAD
 
-    run(scenario)
-
-
-def test_connection_too_slow_sends_the_recording():
-    async def scenario(fake, client):
-        fake.handshake_delay = 1
-        _, final = await turn(client, speak(sound(0.1)))
-        assert final.path == dg.FALLBACK
-
-    run(scenario, connect_timeout=0.2)
+    run(work)
 
 
-def test_unreachable_everywhere_is_an_error():
-    async def scenario(fake, client):
-        with pytest.raises(dg.DeepgramError) as error:
-            await turn(client, speak(sound(0.1)))
-        assert not isinstance(error.value, dg.DeepgramAuthError)
+# The cuts
 
-    run(scenario, live_url="ws://127.0.0.1:1/", recorded_url="http://127.0.0.1:1/")
+
+def test_a_cut_number_is_asked_again():
+    async def work(fake, client):
+        said = "Sono le nove e trenta."
+        fake.answers = {said: [sound(1000, 9000), sound(2000, 30)]}
+        audio, record = await speak(client, "Sono le 9:30.")
+        assert audio == sound(2000, 30)  # nothing of the first one was heard
+        assert fake.asked == [said] * 2
+        assert (record.repeats, record.cuts, record.sentences) == (1, 0, 1)
+        assert record.characters == 2 * len(said)
+        assert record.request_ids == ["id-1", "id-2"]
+
+    run(work)
+
+
+def test_the_attempts_end_and_the_least_cut_is_kept():
+    async def work(fake, client):
+        said = "Ci sono ventuno gradi."
+        levels = [9000, 3000, 7000, 8000, 10]
+        fake.answers = {said: [sound(1000 + n, level) for n, level in enumerate(levels)]}
+        audio, record = await speak(client, "Ci sono 21 gradi.")
+        assert len(fake.asked) == dg.MAX_ATTEMPTS == 4
+        assert (record.repeats, record.cuts) == (3, 1)
+        fade = dg.FADE * 2
+        assert audio[:-fade] == sound(1001, 3000)[:-fade]
+        last = [abs(sample) for sample in dg._samples(audio[-fade:])]
+        assert last == sorted(last, reverse=True) and last[-1] == 0 and last[0] > 2900
+
+    run(work)
+
+
+def test_no_new_attempt_after_a_while(monkeypatch):
+    monkeypatch.setattr(dg, "MAX_REPEAT_S", 0)
+
+    async def work(fake, client):
+        fake.answers = {"Sono sette.": [sound(1000, 9000)]}
+        _, record = await speak(client, "Sono 7.")
+        assert (len(fake.asked), record.cuts) == (1, 1)
+
+    run(work)
+
+
+def test_an_ordinary_sentence_is_not_asked_again():
+    async def work(fake, client):
+        fake.answers = {"Buongiorno a tutti.": [sound(1000, 9000)]}
+        audio, record = await speak(client, "Buongiorno a tutti.")
+        assert len(fake.asked) == 1 and len(audio) == len(sound(1000))
+        assert (record.repeats, record.cuts) == (0, 1)
+        assert dg.loudness_at_end(audio[-4:]) < 100
+
+    run(work)
+
+
+# The failures
+
+
+def test_one_quick_retry():
+    async def work(fake, client):
+        fake.answers = {"Buongiorno a tutti.": [503, sound(1000)]}
+        audio, record = await speak(client, "Buongiorno a tutti.")
+        assert audio == sound(1000)
+        assert (len(fake.asked), record.error, record.repeats) == (2, None, 0)
+        fake.asked.clear()
+        fake.answers = {"Buongiorno a tutti.": [503]}
+        with pytest.raises(dg.DeepgramTemporaryError, match="HTTP 503"):
+            await speak(client, "Buongiorno a tutti.")
+        assert len(fake.asked) == 2
+
+    run(work)
+
+
+def test_a_line_that_drops_in_the_middle():
+    async def work(fake, client):
+        async def drop(request, response):
+            await response.write(sound(1500, 1500))
+            await asyncio.sleep(0.05)
+            request.transport.abort()
+
+        fake.answers = {"Prima frase.": [drop]}
+        audio, record = await speak(client, "Prima frase. Seconda frase.")
+        assert fake.asked.count("Prima frase.") == 1  # half of it was heard already
+        assert audio[-len(sound(1000)) :] == sound(1000)
+        first = audio[: -len(sound(1000))]
+        assert len(first) == len(sound(1500)) and dg.loudness_at_end(first[-2:]) == 0
+        assert record.lost == 1 and "unreachable" in record.error
+
+    run(work)
+
+
+def test_a_failed_sentence_is_left_out():
+    async def work(fake, client):
+        fake.answers = {"Seconda frase.": [400]}
+        audio, record = await speak(client, "Prima frase. Seconda frase. Terza frase.")
+        assert audio == sound(1000) * 2
+        assert (record.lost, record.error) == (1, "Deepgram answered HTTP 400")
+        assert fake.asked.count("Seconda frase.") == 1
+
+    run(work)
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_rejected_key_stops_at_once(status):
-    async def scenario(fake, client):
-        fake.handshake_status = status
-        started = time.monotonic()
+def test_a_rejected_key_stops(status):
+    async def work(fake, client):
+        fake.answers = {"Prima frase.": [status]}
         with pytest.raises(dg.DeepgramAuthError):
-            await turn(client, speak(sound(1), pace=0.05))
-        assert time.monotonic() - started < 2  # the audio alone lasts 5 s
-        assert fake.posts == []
+            await speak(client, "Prima frase. Seconda frase. Terza frase. Quarta. Quinta.")
+        assert len(fake.asked) <= 1 + dg.LOOK_AHEAD
 
-    run(scenario)
-
-
-def test_silence_is_an_empty_text():
-    async def scenario(fake, client):
-        fake.after = [results("")]
-        partials, final = await turn(client, speak(bytes(32000)))
-        assert (partials, final.text, final.path) == ([], "", dg.STREAMING)
-        assert fake.posts == []
-
-    run(scenario)
+    run(work)
 
 
-def test_no_audio_is_an_empty_text_without_waiting():
-    async def scenario(fake, client):
-        fake.handshake_delay = 1
-        started = time.monotonic()
-        _, final = await turn(client, speak(b""))
-        assert (final.text, final.audio_s) == ("", 0)
-        assert time.monotonic() - started < 0.5
+def test_an_answer_without_audio():
+    async def work(fake, client):
+        fake.answers = {"Buongiorno.": [b""]}
+        with pytest.raises(dg.DeepgramError, match="no audio"):
+            await speak(client, "Buongiorno.")
 
-    run(scenario)
+    run(work)
 
 
-def test_pause_without_audio_keeps_the_line_open():
-    async def pausing():
-        yield bytes(1600)
-        await asyncio.sleep(0.35)
-        yield bytes(1600)
+def test_an_error_of_whoever_writes_the_text():
+    async def work(fake, client):
+        async def broken():
+            yield "Prima frase. Sec"
+            raise RuntimeError("of the writer")
 
-    async def scenario(fake, client):
-        fake.after = [results("eccomi")]
-        _, final = await turn(client, pausing())
-        assert final.text == "eccomi"
-        assert fake.frames == [1600, "KeepAlive", "KeepAlive", "KeepAlive", 1600, "CloseStream"]
+        heard = b""
+        with pytest.raises(RuntimeError, match="of the writer"):
+            async for chunk in client.speak(broken(), VOICE):
+                heard += chunk
+        assert heard == sound(1000)
 
-    run(scenario, keepalive_interval=0.1)
-
-
-def test_error_of_the_audio_reaches_the_caller():
-    async def broken():
-        yield bytes(3200)
-        await asyncio.sleep(0.1)
-        raise ValueError("microphone gone")
-
-    async def scenario(fake, client):
-        with pytest.raises(ValueError, match="microphone gone"):
-            await turn(client, broken())
-        assert own_tasks() == []
-        await asyncio.wait_for(fake.live_closed.wait(), 1)
-        assert "CloseStream" not in fake.frames
-        assert fake.posts == []
-
-    run(scenario)
+    run(work)
 
 
-@pytest.mark.parametrize("delay", [0, 5])
-def test_cancelling_closes_everything(delay):
-    """While the audio flows, and while still connecting."""
-    closed = []
+def test_nothing_to_say():
+    async def work(fake, client):
+        audio, record = await speak(client, " ", "\n", "🎉 **", "...")
+        assert (audio, fake.asked, record.sentences, record.total_ms) == (b"", [], 0, None)
 
-    async def endless():
-        try:
+    run(work)
+
+
+def test_stopping_closes_the_requests():
+    async def work(fake, client):
+        async def endless(request, response):
             while True:
+                await response.write(sound(1000))
                 await asyncio.sleep(0.01)
-                yield bytes(CHUNK)
-        finally:
-            closed.append(True)
 
-    async def scenario(fake, client):
-        fake.handshake_delay = delay
-        task = asyncio.create_task(turn(client, endless()))
-        await asyncio.sleep(0.3)
-        assert len(own_tasks()) >= 3
+        fake.answers = {"Prima frase.": [endless], "Seconda frase.": [endless]}
+        speech = client.speak(pieces("Prima frase. Seconda frase."), VOICE)
+        await anext(speech)
+        await asyncio.sleep(0.05)
+        await speech.aclose()
+        await asyncio.sleep(0.2)
+        assert (fake.running, fake.dropped) == (0, 2)
+        assert len(asyncio.all_tasks()) < 6
+
+        async def listen():
+            async with aclosing(client.speak(pieces("Prima frase."), VOICE)) as again:
+                async for _ in again:
+                    pass
+
+        task = asyncio.create_task(listen())
+        await asyncio.sleep(0.1)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert own_tasks() == []
-        assert closed == [True]
-        if not delay:
-            await asyncio.wait_for(fake.live_closed.wait(), 1)
-        assert fake.posts == []
+        await asyncio.sleep(0.2)
+        assert fake.running == 0
 
-    run(scenario)
+    run(work)
 
 
-def test_abandoning_the_progress_closes_everything():
-    async def scenario(fake, client):
-        fake.during = [results("ehi", final=False)]
-        async with aclosing(client.transcribe(speak(sound(5), 0.01), OPTIONS)) as items:
-            async for item in items:
-                assert item == "ehi"
-                break
-        assert own_tasks() == []
-        await asyncio.wait_for(fake.live_closed.wait(), 1)
-
-    run(scenario)
-
-
-def test_the_copy_of_the_audio_is_limited(monkeypatch):
-    monkeypatch.setattr(dg, "MAX_AUDIO_BYTES", 3200)
-
-    async def scenario(fake, client):
-        fake.after = [results("inizio")]
-        _, final = await turn(client, speak(sound(1)))
-        assert (final.text, len(fake.audio)) == ("inizio", 3200)
-
-    run(scenario)
-
-
-def test_log_has_the_figures_but_no_key_and_no_text(caplog):
+def test_nothing_private_in_the_log(caplog):
     caplog.set_level(logging.DEBUG)
 
-    async def scenario(fake, client):
-        fake.after = [results("parola segreta")]
-        await turn(client, speak(sound(0.1)))
-        fake.handshake_status = 503
-        await turn(client, speak(sound(0.1)))
+    async def work(fake, client):
+        fake.answers = {"Parola segreta.": [503]}
+        with pytest.raises(dg.DeepgramError) as error:
+            await speak(client, "Parola segreta.")
+        await speak(client, "Altra parola segreta.")
+        ours = [r.getMessage() for r in caplog.records if r.name.startswith("deepgram")]
+        assert len(ours) == 2
+        for line in [*ours, str(error.value)]:
+            assert KEY not in line and "segreta" not in line and "body" not in line
 
-    run(scenario)
-    ours = [record for record in caplog.records if record.name == dg.__name__]
-    lines = [r.getMessage() for r in ours if r.levelno == logging.DEBUG]
-    assert len(lines) == 2
-    assert lines[0].startswith("Turn: audio 0.10 s, connected in ")
-    assert [line.rsplit(" ", 1)[1] for line in lines] == [dg.STREAMING, dg.FALLBACK]
-    assert KEY not in caplog.text
-    assert "segreta" not in caplog.text
-    assert "registrazione" not in caplog.text
+    run(work)
 
 
-def test_record_of_a_turn():
-    async def scenario(fake, client):
-        fake.during = [results("accendi la", confidence=0.9)]
-        fake.after = [results("luce", confidence=0.5), results("")]
-        before = time.time()
-        _, final = await turn(client, speak(sound(0.5)))
-        record = final.record
-        assert before <= record.started_at <= time.time()
-        assert [asdict(piece) for piece in record.pieces] == [
-            {
-                "text": "accendi la",
-                "confidence": 0.9,
-                "words": [("accendi", 0.9), ("la", 0.9)],
-                "final": True,
-            },
-            {"text": "luce", "confidence": 0.5, "words": [("luce", 0.5)], "final": True},
+def test_unreachable():
+    async def main():
+        async with aiohttp.ClientSession() as session:
+            client = dg.DeepgramClient(session, KEY, url="http://127.0.0.1:9/")
+            started = time.monotonic()
+            with pytest.raises(dg.DeepgramTemporaryError, match="unreachable"):
+                await speak(client, "Buongiorno.")
+            assert time.monotonic() - started < 15
+
+    asyncio.run(main())
+
+
+def test_wav():
+    audio = sound(1000)
+    with wave.open(io.BytesIO(dg.wav_header(len(audio)) + audio)) as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 24000)
+        assert wav.readframes(wav.getnframes()) == audio
+    assert len(dg.wav_header()) == 44
+
+
+# The text
+
+
+def sentences(whole, language="it", size=None):
+    async def main():
+        parts = [whole] if size is None else [
+            whole[at : at + size] for at in range(0, len(whole), size)
         ]
-        assert (record.text, record.path) == ("accendi la luce", dg.STREAMING)
-        assert (record.audio_s, record.live_s, record.recorded_s) == (0.5, 0.5, 0)
-        assert (record.connect_ms, record.finish_ms) == (final.connect_ms, final.finish_ms)
-        assert record.live_request_id == "live-from-results"
-        assert (record.recorded_request_id, record.error, record.live_error) == (None,) * 3
+        found = [item async for item in text.split(pieces(*parts), language)]
+        return [text.clean(item) for item in found if item.strip()]
 
-    run(scenario)
+    return asyncio.run(main())
 
 
-def test_record_marks_the_text_that_was_never_final():
-    async def scenario(fake, client):
-        fake.during = [results("spegni"), results("tutto", final=False)]
-        fake.end = False
-        _, final = await turn(client, speak(sound(0.2)))
-        assert [(p.text, p.final) for p in final.record.pieces] == [
-            ("spegni", True),
-            ("tutto", False),
-        ]
+SPLITS = [
+    ("it", ["Ciao!", "Come stai?", "Bene."]),
+    ("it", ["Fuori ci sono 21.5 gradi.", "Dentro 20,5."]),
+    ("it", ["La sveglia è alle 7.30.", "Poi alle 8:15.", "Va bene?"]),
+    ("it", ["Il sig. Rossi e la dott.ssa Bianchi arrivano, ecc. ecc. domani.", "Bene."]),
+    ("it", ["Guarda su www.esempio.it/casa.html per altro.", "Oppure no."]),
+    ("it", ["Il volume n. 5 è qui.", "Altro."]),
+    ("it", ["Costa 1.250,50 euro.", "Poco."]),
+    ("it", ["Aspetta... arrivo subito.", "Ecco."]),
+    ("it", ["Ha detto «Va bene.» e poi è uscito.", "Fine."]),
+    ("en", ["Dr. Smith is here at 5 p.m. with Mr. Jones.", "Good."]),
+    ("en", ["Version 1.2.3 is out.", "It is 72.5 degrees."]),
+    ("de", ["Am 29. Dezember ist Schluss.", "Ja."]),
+    ("ja", ["こんにちは。", "元気ですか？", "はい。"]),
+]
 
-    run(scenario, finish_timeout=0.1)
+
+@pytest.mark.parametrize("size", [None, 1, 3, 7])
+@pytest.mark.parametrize(("language", "expected"), SPLITS)
+def test_split(language, expected, size):
+    whole = ("" if language == "ja" else " ").join(expected)
+    assert sentences(whole, language, size) == expected
 
 
-def test_record_of_a_fallback_counts_both_requests():
-    async def scenario(fake, client):
-        fake.drop_after = 9600
-        _, final = await turn(client, speak(sound(1)))
-        record = final.record
-        assert record.path == dg.FALLBACK
-        assert 0.3 <= record.live_s <= 1
-        assert record.recorded_s == 1
-        assert [piece.text for piece in record.pieces] == [fake.recorded]
-        assert record.live_request_id == "live-from-headers"  # no message ever came
-        assert record.recorded_request_id == "recorded-id"
-        assert record.live_error and record.error is None
+@pytest.mark.parametrize("size", [None, 1, 5])
+def test_split_a_list(size):
+    whole = "Ecco:\n1. Latte\n2. Pane\n- **Uova**\n\n# Titolo\nUna riga che\nva a capo."
+    assert sentences(whole, "it", size) == [
+        "Ecco:",
+        "1. Latte",
+        "2. Pane",
+        "Uova",
+        "Titolo",
+        "Una riga che va a capo.",
+    ]
 
-    run(scenario)
+
+def test_long_texts():
+    whole = "parola " * 1000
+    found = sentences(whole)
+    assert " ".join(found).split() == whole.split()
+    assert max(map(len, found)) <= text.MAX_WAIT
+    parts = text.prepare(whole.strip() + ".", "en")
+    assert all(len(part) <= text.MAX_CHARACTERS for part, _ in parts)
+    assert " ".join(part for part, _ in parts).rstrip(".").split() == whole.split()
+    [(first, _), (rest, _)] = text.prepare("x" * 2500, "en")
+    assert (len(first), len(rest)) == (2000, 501)
 
 
 @pytest.mark.parametrize(
-    ("status", "path", "error"),
+    ("before", "after"),
     [
-        (401, dg.STREAMING, "Deepgram rejected the API key"),
-        (503, dg.FALLBACK, "Deepgram answered HTTP 503"),
+        ("**Luce** _accesa_ in `cucina`!", "Luce accesa in cucina!"),
+        ("## Meteo", "Meteo"),
+        ("Leggi [la guida](https://esempio.it/a) ora 😀.", "Leggi la guida ora."),
+        ("| Sala | 21 |", "Sala, 21"),
+        ("snake_case e 2 * 3 * 4", "snake_case e 2 * 3 * 4"),
+        ("Fa caldo ☀️ oggi", "Fa caldo oggi"),
     ],
 )
-def test_record_of_a_failed_turn(status, path, error):
-    record = dg.Record()
-
-    async def scenario(fake, client):
-        fake.handshake_status = fake.recorded_status = status
-        with pytest.raises(dg.DeepgramError):
-            async with aclosing(client.transcribe(speak(sound(0.3)), OPTIONS, record)) as items:
-                async for _ in items:
-                    pass
-
-    run(scenario)
-    assert (record.path, record.error, record.text) == (path, error, "")
-    assert (record.live_s, record.recorded_s) == (0, 0)  # refused: nothing to pay
-    assert record.live_request_id == "live-from-headers"
-    assert record.finish_ms is not None
-    if path == dg.FALLBACK:
-        assert record.audio_s == 0.3
+def test_clean(before, after):
+    assert text.clean(before) == after
 
 
-def test_record_of_an_unreachable_deepgram_has_no_key():
-    record = dg.Record()
-
-    async def scenario(fake, client):
-        with pytest.raises(dg.DeepgramError):
-            async with aclosing(client.transcribe(speak(sound(0.1)), OPTIONS, record)) as items:
-                async for _ in items:
-                    pass
-
-    run(scenario, live_url="ws://127.0.0.1:1/", recorded_url="http://127.0.0.1:1/")
-    assert "ClientConnectorError" in record.error
-    assert (record.recorded_s, record.recorded_request_id) == (0, None)
-    assert KEY not in repr(record)
-
-
-def test_malformed_facts_do_not_lose_the_text():
-    message = results("ciao")
-    message["metadata"] = "?"
-    message["channel"]["alternatives"][0] |= {
-        "confidence": "high",
-        "words": [None, {"word": 1, "confidence": 1}, {"word": "ciao"}],
-    }
-
-    async def scenario(fake, client):
-        fake.after = [message]
-        _, final = await turn(client, speak(sound(0.1)))
-        assert final.record.pieces == [dg.Piece("ciao")]
-        assert final.record.live_request_id == "live-from-headers"
-
-    run(scenario)
+@pytest.mark.parametrize(
+    ("sentence", "language", "risky"),
+    [
+        ("Sono le 9:30.", "it", True),
+        ("La temperatura è di ventuno gradi.", "it", True),
+        ("Alle 9 è suonata la sveglia di tutta la casa.", "it", False),
+        ("Buongiorno a tutti.", "it", False),
+        ("Grazie mille.", "it", False),
+        ("Today is December 29, 2026.", "en", True),
+        ("It is 21 degrees outside now.", "en", True),
+        ("Good morning everyone.", "en", False),
+    ],
+)
+def test_risky(sentence, language, risky):
+    [(_, found)] = text.prepare(sentence, language)
+    assert found is risky
 
 
-def test_translations_have_the_same_strings():
-    def keys(value, path=""):
-        if isinstance(value, str):
-            return {path}
-        return {key for name in value for key in keys(value[name], f"{path}/{name}")}
+def test_full_stop():
+    assert text.prepare("Luce accesa", "it") == [("Luce accesa.", False)]
+    assert text.prepare("Luce accesa!", "it") == [("Luce accesa!", False)]
+    assert text.prepare("はい", "ja") == [("はい", False)]
 
-    def load(name):
-        return json.loads((HERE / name).read_text("utf-8"))
 
-    assert load("translations/en.json") == load("strings.json")
-    assert keys(load("translations/it.json")) == keys(load("strings.json"))
+# The Italian numbers
+
+
+@pytest.mark.parametrize(
+    ("number", "said"),
+    [
+        (0, "zero"),
+        (3, "tre"),
+        (17, "diciassette"),
+        (21, "ventuno"),
+        (23, "ventitré"),
+        (28, "ventotto"),
+        (80, "ottanta"),
+        (100, "cento"),
+        (101, "centouno"),
+        (108, "centotto"),
+        (180, "centottanta"),
+        (203, "duecentotré"),
+        (999, "novecentonovantanove"),
+        (1000, "mille"),
+        (1984, "mille novecentottantaquattro"),
+        (2000, "duemila"),
+        (2026, "duemila ventisei"),
+        (23000, "ventitremila"),
+        (999999, "novecentonovantanovemila novecentonovantanove"),
+    ],
+)
+def test_words(number, said):
+    assert italian.words(number) == said
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("Sono le 9:30", "Sono le nove e trenta"),
+        ("alle 13:05", "alle tredici e cinque"),
+        ("alle 8:00", "alle otto"),
+        ("il 1 gennaio 2027", "il primo gennaio duemila ventisette"),
+        ("il 31 dicembre", "il trentuno dicembre"),
+        ("21,5 gradi", "ventuno virgola cinque gradi"),
+        ("21.5 gradi", "ventuno virgola cinque gradi"),
+        ("2,05", "due virgola zero cinque"),
+        ("-3 gradi", "meno tre gradi"),
+        ("umidità al 45%", "umidità al quarantacinque per cento"),
+        ("1 luce", "1 luce"),
+        ("nel 1984.", "nel mille novecentottantaquattro."),
+        # Not numbers to read as such
+        ("192.168.1.10", "192.168.1.10"),
+        ("il 31/12/2026", "il 31/12/2026"),
+        ("007", "007"),
+        ("3331234567", "3331234567"),
+        ("A4 e mp3", "A4 e mp3"),
+    ],
+)
+def test_spell(before, after):
+    assert italian.spell(before) == after
+
+
+def test_is_number():
+    for number in (0, 2, 13, 21, 23, 48, 180, 1984, 2026):
+        assert all(italian.is_number(word) for word in italian.words(number).split()[-1:])
+    for word in ("mille", "uno", "casa", "centro", "settembre", "treno", "sera"):
+        assert not italian.is_number(word)
