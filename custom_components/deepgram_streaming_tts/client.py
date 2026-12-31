@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 import aiohttp
 
-from .text import prepare, split
+from .text import ABRUPT, prepare, split
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -315,7 +315,7 @@ class DeepgramClient:
             ):
                 break
             record.repeats += 1
-        if best is not None and loudness > LOUD:
+        if best is not None and loudness > LOUD and voice_language(voice) not in ABRUPT:
             record.cuts += 1
         audio = held if best is None else best
         if best is None or loudness > LOUD:

@@ -8,7 +8,7 @@ Deepgram as soon as it is written, and its audio is passed on while it arrives. 
 language model starts to be spoken while the model is still writing.
 
 The Aura voices sometimes stop in the middle of the last word when a sentence ends with a number, a date
-or a time. This integration notices, and asks for that sentence again. See
+or a time, for example in Italian. This integration notices, and asks for that sentence again. See
 [Sentences that end with a number](#sentences-that-end-with-a-number).
 
 For the other direction there is a companion:
@@ -155,6 +155,9 @@ cut, it is asked again, up to three more times, and the best one is used.
 So a text whose first sentence ends with a number starts a little later, and more so when it has to be
 asked again. Other sentences are played while they arrive, and are not asked again. If every attempt is
 cut, the last hundredth of a second is softened and the page says *end may be cut*.
+
+This check is off for the English voices: they end whole sentences abruptly, and it would only slow them
+down.
 
 ## Privacy
 

@@ -274,6 +274,17 @@ def test_an_ordinary_sentence_is_not_asked_again():
     run(work)
 
 
+def test_an_abrupt_english_end_is_not_a_cut():
+    async def work(fake, client):
+        said = "The alarm is set for 7:15."
+        fake.answers = {said: [sound(1000, 1200)]}
+        _, record = await speak(client, said, voice="aura-2-thalia-en")
+        assert len(fake.asked) == 1
+        assert (record.repeats, record.cuts) == (0, 0)
+
+    run(work)
+
+
 # The failures
 
 
@@ -518,8 +529,8 @@ def test_clean(before, after):
         ("Alle 9 è suonata la sveglia di tutta la casa.", "it", False),
         ("Buongiorno a tutti.", "it", False),
         ("Grazie mille.", "it", False),
-        ("Today is December 29, 2026.", "en", True),
-        ("It is 21 degrees outside now.", "en", True),
+        ("Today is December 29, 2026.", "en", False),
+        ("Es sind 21 Grad.", "de", True),
         ("Good morning everyone.", "en", False),
     ],
 )

@@ -10,6 +10,7 @@ from . import italian
 MAX_CHARACTERS = 2000  # of a request, set by Deepgram
 MAX_WAIT = 1000  # characters without the end of a sentence, before cutting anyway
 RISKY_WORDS = 4  # a number among the last words: the voice may be cut
+ABRUPT = ("en",)  # these voices end whole sentences abruptly: it is not a cut
 
 _STOP = re.compile(
     r"(?P<stop>[.!?…]+)(?P<closers>[\"'”’»)\]*_`]*)(?=\s)"
@@ -119,8 +120,8 @@ def clean(text: str) -> str:
 
 
 def _is_risky(text: str, language: str) -> bool:
-    """Return whether a number is near the end."""
-    return any(
+    """Return whether a number is near the end, where the voices may stop too early."""
+    return language not in ABRUPT and any(
         any(char.isdigit() for char in word)
         or (language == "it" and italian.is_number(word.strip(".,;:!?…\"'”»)")))
         for word in text.split()[-RISKY_WORDS:]
