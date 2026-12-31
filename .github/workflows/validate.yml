@@ -1,0 +1,56 @@
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --no-project --python 3.13 --with pytest --with aiohttp python -m pytest -q tests/client
+
+  home-assistant:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.13"
+            packages: "homeassistant==2025.8.0 pycares<5"
+          - python: "3.14"
+            packages: "homeassistant"
+    env:
+      PACKAGES: ${{ matrix.packages }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv venv --python ${{ matrix.python }}
+      - run: uv pip install $PACKAGES pytest-homeassistant-custom-component
+      # Again, with the versions of the dependencies that this Home Assistant uses
+      - run: >
+          uv pip install $PACKAGES pytest-homeassistant-custom-component
+          -c .venv/lib/python${{ matrix.python }}/site-packages/homeassistant/package_constraints.txt
+      - run: uv run --no-project python -m pytest -q --asyncio-mode=auto tests/integration

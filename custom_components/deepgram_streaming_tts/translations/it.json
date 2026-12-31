@@ -1,0 +1,73 @@
+{
+  "title": "Deepgram Streaming TTS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Collegamento a Deepgram",
+        "description": "Inserisci la tua chiave API di Deepgram. Quello che dici ad Assist viene inviato a Deepgram mentre parli.",
+        "data": {
+          "api_key": "Chiave API",
+          "model": "Modello"
+        }
+      },
+      "reuse": {
+        "title": "Collegamento a Deepgram",
+        "description": "Deepgram Speech-to-Text è già configurato qui. Lascia vuota la chiave API per copiare quella che usa ora, oppure inseriscine un'altra. Quello che dici ad Assist viene inviato a Deepgram mentre parli.",
+        "data": {
+          "api_key": "Chiave API (facoltativa)",
+          "model": "Modello"
+        }
+      },
+      "reconfigure": {
+        "title": "Cambia la chiave API",
+        "description": "La nuova chiave prende il posto di quella in uso. Con i permessi usage:read e billing:read la pagina mostra anche i costi reali. La cronologia resta.",
+        "data": {
+          "api_key": "Chiave API"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Nuovo collegamento a Deepgram",
+        "description": "Deepgram ha rifiutato la chiave API. Inseriscine una nuova.",
+        "data": {
+          "api_key": "Chiave API"
+        }
+      }
+    },
+    "error": {
+      "key_missing": "Inserisci una chiave API.",
+      "invalid_auth": "Deepgram ha rifiutato la chiave API.",
+      "cannot_connect": "Impossibile raggiungere Deepgram. Controlla la rete e riprova.",
+      "unknown": "Errore imprevisto. Controlla i log di Home Assistant."
+    },
+    "abort": {
+      "reauth_successful": "La nuova chiave API è in uso.",
+      "reconfigure_successful": "La nuova chiave API è in uso."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opzioni di trascrizione",
+        "description": "Il modello e le prime tre opzioni valgono per tutto quello che dici ad Assist. [Apri la cronologia e i costi]({page}).",
+        "data": {
+          "model": "Modello",
+          "smart_format": "Formattazione intelligente",
+          "punctuate": "Punteggiatura",
+          "numerals": "Numeri in cifre",
+          "history": "Conserva la cronologia",
+          "save_audio": "Salva l'audio",
+          "sidebar": "Mostra la pagina nella barra laterale",
+          "price_live": "Prezzo dell'audio dal vivo",
+          "price_recorded": "Prezzo delle registrazioni"
+        },
+        "data_description": {
+          "history": "Testi e dati degli ultimi 200 comandi, in Home Assistant. Se la disattivi, quello che era salvato viene cancellato, audio compreso.",
+          "save_audio": "Registra le voci di casa sul disco di Home Assistant: gli ultimi 50 comandi. Serve la cronologia. Se la disattivi, l'audio salvato viene cancellato.",
+          "sidebar": "Se disattivata, la pagina resta all'indirizzo /deepgram-streaming-tts.",
+          "price_live": "Per la stima dei costi. Il valore iniziale è il prezzo di listino di Nova-3 con una sola lingua; il tuo può essere diverso.",
+          "price_recorded": "Come sopra, per i comandi inviati di nuovo come registrazione."
+        }
+      }
+    }
+  }
+}

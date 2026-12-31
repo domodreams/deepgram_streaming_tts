@@ -1,0 +1,73 @@
+{
+  "title": "Deepgram Streaming TTS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Deepgram",
+        "description": "Enter your Deepgram API key. What you say to Assist is sent to Deepgram while you speak.",
+        "data": {
+          "api_key": "API key",
+          "model": "Model"
+        }
+      },
+      "reuse": {
+        "title": "Connect to Deepgram",
+        "description": "Deepgram Speech-to-Text is already set up here. Leave the API key empty to copy the one it uses now, or enter another. What you say to Assist is sent to Deepgram while you speak.",
+        "data": {
+          "api_key": "API key (optional)",
+          "model": "Model"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the API key",
+        "description": "The new key takes the place of the one in use. With the permissions usage:read and billing:read the page also shows the real costs. The history stays.",
+        "data": {
+          "api_key": "API key"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect to Deepgram",
+        "description": "Deepgram rejected the API key. Enter a new one.",
+        "data": {
+          "api_key": "API key"
+        }
+      }
+    },
+    "error": {
+      "key_missing": "Enter an API key.",
+      "invalid_auth": "Deepgram rejected the API key.",
+      "cannot_connect": "Could not reach Deepgram. Check the network and try again.",
+      "unknown": "Unexpected error. Check the Home Assistant logs."
+    },
+    "abort": {
+      "reauth_successful": "The new API key is in use.",
+      "reconfigure_successful": "The new API key is in use."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Transcription options",
+        "description": "The model and the first three options apply to everything you say to Assist. [Open the history and the costs]({page}).",
+        "data": {
+          "model": "Model",
+          "smart_format": "Smart formatting",
+          "punctuate": "Punctuation",
+          "numerals": "Numbers as digits",
+          "history": "Keep the history",
+          "save_audio": "Save the audio",
+          "sidebar": "Show the page in the sidebar",
+          "price_live": "Price of live audio",
+          "price_recorded": "Price of recordings"
+        },
+        "data_description": {
+          "history": "The texts and figures of the last 200 commands, in Home Assistant. Turning this off deletes what was saved, audio included.",
+          "save_audio": "Records the voices of the house on the disk of Home Assistant: the last 50 commands. Needs the history. Turning this off deletes the saved audio.",
+          "sidebar": "When off, the page stays at /deepgram-streaming-tts.",
+          "price_live": "For the estimate of the costs. The default is the list price of Nova-3 with one language; yours may differ.",
+          "price_recorded": "As above, for commands sent again as a recording."
+        }
+      }
+    }
+  }
+}
