@@ -33,6 +33,7 @@ from homeassistant.helpers.selector import (
 from .client import DeepgramAuthError, DeepgramError, async_validate_key
 from .const import (
     CONF_PRICE,
+    CONF_PRICE_FLUX,
     CONF_VOICE,
     DEFAULT_SWITCHES,
     DOMAIN,
@@ -198,7 +199,7 @@ class DeepgramStreamConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class DeepgramStreamOptionsFlow(OptionsFlowWithReload):
-    """Voice, history and price."""
+    """Voice, history and prices."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -212,6 +213,7 @@ class DeepgramStreamOptionsFlow(OptionsFlowWithReload):
             CONF_VOICE: _voice_selector(async_get_voices(self.hass, now[CONF_VOICE])),
             **dict.fromkeys(DEFAULT_SWITCHES, BooleanSelector()),
             CONF_PRICE: PRICE_SELECTOR,
+            CONF_PRICE_FLUX: PRICE_SELECTOR,
         }
         fields = {
             vol.Required(name, default=now[name]): selector

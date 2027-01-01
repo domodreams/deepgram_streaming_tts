@@ -4,6 +4,8 @@ Each sentence is a request of its own, so the first one is heard while the other
 are still being made. The Aura voices often stop in the middle of the last word when
 a sentence ends with a number. The audio tells: a whole sentence fades out, a cut one
 is still loud. Such a sentence is kept until it is complete, and asked again if cut.
+The Flux voices do not stop early, and their audio comes at little more than the speed
+of speech: it is always passed on at once.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from .text import ABRUPT, prepare, split
 
 _LOGGER = logging.getLogger(__name__)
 
-SPEAK_URL = "https://api.deepgram.com/v1/speak"
+SPEAK_URL = "https://api.deepgram.com/{version}/speak"  # v1 for Aura, v2 for Flux
 AUTH_URL = "https://api.deepgram.com/v1/auth/token"
 USER_AGENT = "deepgram-streaming-tts"
 KEY_TIMEOUT = aiohttp.ClientTimeout(total=10)
@@ -42,7 +44,7 @@ MAX_ATTEMPTS = 4
 MAX_REPEAT_S = 6  # no new attempt after this time
 RETRY_DELAY = 0.2
 
-VOICE = re.compile(r"aura(?:-2)?-[a-z0-9]{1,40}-[a-z]{2,3}")
+VOICE = re.compile(r"(?:aura(?:-2)?|flux)-[a-z0-9]{1,40}-[a-z]{2,3}")
 REQUEST_ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 
 
@@ -138,6 +140,11 @@ def voice_language(voice: str) -> str:
     return voice.rsplit("-", 1)[-1]
 
 
+def is_flux(voice: str) -> bool:
+    """Return whether a voice is of Flux, the models after Aura."""
+    return voice.startswith("flux-")
+
+
 def _headers(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Token {api_key}", "User-Agent": USER_AGENT}
 
@@ -203,9 +210,10 @@ class DeepgramClient:
         async def plan() -> None:
             nonlocal started
             language = voice_language(voice)
+            flux = is_flux(voice)
             try:
                 async for sentence in split(listen(), language):
-                    for text, risky in prepare(sentence, language):
+                    for text, risky in prepare(sentence, language, flux):
                         await places.acquire()
                         started = started or time.monotonic()
                         record.sentences += 1
@@ -315,7 +323,8 @@ class DeepgramClient:
             ):
                 break
             record.repeats += 1
-        if best is not None and loudness > LOUD and voice_language(voice) not in ABRUPT:
+        abrupt = is_flux(voice) or voice_language(voice) in ABRUPT
+        if best is not None and loudness > LOUD and not abrupt:
             record.cuts += 1
         audio = held if best is None else best
         if best is None or loudness > LOUD:
@@ -337,7 +346,7 @@ class DeepgramClient:
         }
         try:
             async with self._session.post(
-                self._url,
+                self._url.format(version="v2" if is_flux(voice) else "v1"),
                 params=params,
                 json={"text": text},
                 headers=self._headers,

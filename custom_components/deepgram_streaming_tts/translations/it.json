@@ -54,13 +54,15 @@
           "history": "Conserva la cronologia",
           "save_audio": "Salva l'audio",
           "sidebar": "Mostra la pagina nella barra laterale",
-          "price": "Prezzo di 1000 caratteri"
+          "price": "Prezzo di 1000 caratteri, Aura",
+          "price_flux": "Prezzo di 1000 caratteri, Flux"
         },
         "data_description": {
           "history": "Gli ultimi 200 testi pronunciati e i loro dati, in Home Assistant. Se la disattivi, quello che era salvato viene cancellato, audio compreso.",
           "save_audio": "Conserva l'audio degli ultimi 50 testi sul disco di Home Assistant. Serve la cronologia. Se la disattivi, l'audio salvato viene cancellato.",
           "sidebar": "Se disattivata, la pagina resta all'indirizzo /deepgram-streaming-tts.",
-          "price": "Per la stima dei costi. Il valore iniziale è il prezzo di listino di Aura-2; il tuo può essere diverso."
+          "price": "Per la stima dei costi. Il valore iniziale è il prezzo di listino di Aura-2; il tuo può essere diverso.",
+          "price_flux": "Lo stesso, per le voci Flux."
         }
       }
     }

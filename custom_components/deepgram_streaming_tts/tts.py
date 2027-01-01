@@ -188,7 +188,7 @@ class DeepgramStreamEntity(TextToSpeechEntity):
             return async_find_voice(self.hass, language, str(voice))
         # It may be newer than the list here: Deepgram tells
         if not VOICE.fullmatch(str(voice)):
-            raise HomeAssistantError("This is not a voice of Deepgram Aura")
+            raise HomeAssistantError("This is not a voice of Deepgram")
         return voice
 
     async def _wav(self, stream: AsyncIterable[str], voice: str) -> AsyncGenerator[bytes]:

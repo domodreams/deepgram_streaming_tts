@@ -14,7 +14,7 @@ ABRUPT = ("en",)  # these voices end whole sentences abruptly: it is not a cut
 
 _STOP = re.compile(
     r"(?P<stop>[.!?…]+)(?P<closers>[\"'”’»)\]*_`]*)(?=\s)"
-    r"|[。！？]+[」』）]*"
+    r"|[。！？।۔]+[」』）]*"
     r"|(?P<line>\n)"
 )
 _LAST_WORD = re.compile(r"[^\s(\[\"'“‘«„*_`]*\Z")
@@ -128,18 +128,21 @@ def _is_risky(text: str, language: str) -> bool:
     )
 
 
-def prepare(sentence: str, language: str) -> list[tuple[str, bool]]:
+def prepare(
+    sentence: str, language: str, flux: bool = False
+) -> list[tuple[str, bool]]:
     """Return what to send for a sentence, and whether its end may be cut.
 
     Usually one text; more if it is too long, none if there is nothing to say.
+    Flux reads the numbers well by itself, and does not cut them.
     """
     text = clean(sentence)
     if not any(char.isalnum() for char in text):
         return []
-    risky = _is_risky(text, language)
-    if language == "it":
+    risky = not flux and _is_risky(text, language)
+    if language == "it" and not flux:
         text = italian.spell(text)
-    if text[-1].isalnum() and language != "ja":
+    if text[-1].isalnum() and language not in ("ja", "zh"):
         text += "."
     pieces = []
     while len(text) > MAX_CHARACTERS:
@@ -148,7 +151,11 @@ def prepare(sentence: str, language: str) -> list[tuple[str, bool]]:
         text = text[cut:].strip()
     pieces.append(text)
     return [
-        (piece, _is_risky(piece, language) or (risky and piece is pieces[-1]))
+        (
+            piece,
+            not flux
+            and (_is_risky(piece, language) or (risky and piece is pieces[-1])),
+        )
         for piece in pieces
         if piece
     ]
