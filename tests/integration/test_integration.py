@@ -32,6 +32,7 @@ DOMAIN = "deepgram_streaming_tts"
 ENTITY = "tts.deepgram_streaming"
 AUTH_URL = "https://api.deepgram.com/v1/auth/token"
 MODELS_URL = "https://api.deepgram.com/v1/models"
+FLUX_URL = "https://api.deepgram.com/v2/models"
 THALIA, LIVIA = "aura-2-thalia-en", "aura-2-livia-it"
 FIGURES = {
     "last_first_audio_ms",
@@ -66,6 +67,7 @@ async def start_flow(hass):
 
 async def test_new_key(hass, aioclient_mock):
     aioclient_mock.get(MODELS_URL, status=503)
+    aioclient_mock.get(FLUX_URL, status=503)
     aioclient_mock.get(AUTH_URL, status=401)
     form = await start_flow(hass)
     assert (form["type"], form["step_id"]) == (FlowResultType.FORM, "user")
@@ -76,6 +78,7 @@ async def test_new_key(hass, aioclient_mock):
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(MODELS_URL, status=503)
+    aioclient_mock.get(FLUX_URL, status=503)
     aioclient_mock.get(AUTH_URL, status=503)
     form = await hass.config_entries.flow.async_configure(form["flow_id"], answer)
     assert form["errors"] == {"base": "cannot_connect"}
@@ -86,6 +89,7 @@ async def test_new_key(hass, aioclient_mock):
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(MODELS_URL, status=503)
+    aioclient_mock.get(FLUX_URL, status=503)
     aioclient_mock.get(AUTH_URL, json={})
     done = await hass.config_entries.flow.async_configure(form["flow_id"], answer)
     await hass.async_block_till_done()
@@ -118,6 +122,7 @@ async def test_the_proposed_voice(hass, aioclient_mock, language, voice):
 @pytest.mark.parametrize("answer", [{}, {"api_key": ""}])
 async def test_key_of_the_other_integrations(hass, aioclient_mock, answer):
     aioclient_mock.get(MODELS_URL, status=503)
+    aioclient_mock.get(FLUX_URL, status=503)
     aioclient_mock.get(AUTH_URL, json={})
     MockConfigEntry(domain="deepgram_stt", data={"api_key": "last"}).add_to_hass(hass)
     MockConfigEntry(domain="deepgram_tts", data={"api_key": "old"}).add_to_hass(hass)
@@ -139,6 +144,7 @@ async def test_key_of_the_other_integrations(hass, aioclient_mock, answer):
 
 async def test_another_key_can_still_be_given(hass, aioclient_mock):
     aioclient_mock.get(MODELS_URL, status=503)
+    aioclient_mock.get(FLUX_URL, status=503)
     aioclient_mock.get(AUTH_URL, json={})
     MockConfigEntry(domain="deepgram_tts", data={"api_key": "old"}).add_to_hass(hass)
     form = await start_flow(hass)
@@ -164,6 +170,7 @@ def get_entity(hass):
 
 async def test_options(hass, aioclient_mock, entry):
     aioclient_mock.get(MODELS_URL, status=503)
+    aioclient_mock.get(FLUX_URL, status=503)
     entity = get_entity(hass)
     assert entity.unique_id == f"{entry.entry_id}_tts"
     assert entity.default_language == "it"
@@ -179,6 +186,7 @@ async def test_options(hass, aioclient_mock, entry):
         "save_audio": False,
         "sidebar": True,
         "price": 0.03,
+        "price_flux": 0.045,
     }
     done = await hass.config_entries.options.async_configure(
         form["flow_id"], {"voice": "aura-2-julius-de", "save_audio": True}

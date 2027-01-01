@@ -22,8 +22,15 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .api import DeepgramAccount
-from .client import DeepgramError, Record, wav_header
-from .const import CONF_HISTORY, CONF_PRICE, CONF_SAVE_AUDIO, DOMAIN, get_settings
+from .client import DeepgramError, Record, is_flux, wav_header
+from .const import (
+    CONF_HISTORY,
+    CONF_PRICE,
+    CONF_PRICE_FLUX,
+    CONF_SAVE_AUDIO,
+    DOMAIN,
+    get_settings,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -109,6 +116,7 @@ class History:
         self.enabled: bool = settings[CONF_HISTORY]
         self.save_audio: bool = self.enabled and settings[CONF_SAVE_AUDIO]
         self._price: float = settings[CONF_PRICE]
+        self._price_flux: float = settings[CONF_PRICE_FLUX]
         self._store = _store(hass)
         self._folder = _folder(hass)
         self._audio_lock = asyncio.Lock()
@@ -169,7 +177,8 @@ class History:
     @callback
     def _add(self, record: Record, voice: str) -> None:
         started = dt_util.as_local(dt_util.utc_from_timestamp(record.started_at))
-        estimate = record.characters * self._price / 1000
+        price = self._price_flux if is_flux(voice) else self._price
+        estimate = record.characters * price / 1000
         turn = {
             "id": secrets.token_hex(8),
             "at": record.started_at,

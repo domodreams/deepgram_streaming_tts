@@ -23,6 +23,7 @@ from test_integration import (  # noqa: F401 - fixtures
     DOMAIN,
     ENTITY,
     LIVIA,
+    FLUX_URL,
     MODELS_URL,
     THALIA,
     _custom,
@@ -65,6 +66,7 @@ def _account(_custom, monkeypatch, request):  # noqa: F811
         mock = request.getfixturevalue("aioclient_mock")
         mock.get(f"{API}/projects", status=403, json=DENIED)
         mock.get(MODELS_URL, status=503)
+        mock.get(FLUX_URL, status=503)
 
 
 def add(entry, text="La luce è accesa.", length=1, requests=("r1",), **facts):  # noqa: F811
@@ -510,20 +512,33 @@ MODELS = {
 }
 
 
+FLUX_MODELS = {
+    "tts": [
+        listed("flux-chiara-it", ["it"], "flux-tts"),
+        listed("flux-sofia-sv", ["sv"], "flux-tts", "Swedish"),
+        listed("flux-domani-it", ["it"], "flux-3"),
+        listed("aura-2-falsa-it", ["it"]),
+    ],
+}
+
+
 async def test_voices(hass, entry, ask, aioclient_mock, hass_storage):  # noqa: F811
     names = [item["voice"] for item in (await ask("voices"))["result"]]
     assert {LIVIA, THALIA} < set(names)  # those built in, with Deepgram out of reach
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(MODELS_URL, json=MODELS)
+    aioclient_mock.get(FLUX_URL, json=FLUX_MODELS)
     assert (await ask("voices"))["result"] == [
         {"voice": LIVIA, "label": "Livia", "language": "it"},
         {"voice": "aura-2-nuova-it", "label": "Nuova (Italian)", "language": "it"},
+        {"voice": "flux-chiara-it", "label": "Chiara (Italian, Flux)", "language": "it"},
+        {"voice": "flux-sofia-sv", "label": "Sofia (Swedish, Flux)", "language": "sv"},
         {"voice": "aura-asteria-en", "label": "Asteria (American, Aura 1)", "language": "en"},
     ]
     assert "Authorization" not in aioclient_mock.mock_calls[-1][3]
     await ask("voices")
-    assert aioclient_mock.call_count == 1  # not read at each visit
+    assert aioclient_mock.call_count == 2  # not read at each visit
     for wrong in ("aura-3-domani-it", "nova-3-general", ""):
         assert (await ask("set_voice", voice=wrong))["error"]["code"] == "not_found"
         assert (await ask("try", voice=wrong))["error"]["code"] == "not_found"
@@ -534,6 +549,7 @@ async def test_voices(hass, entry, ask, aioclient_mock, hass_storage):  # noqa: 
     assert entity.default_options == {"voice": "aura-2-nuova-it"}
     assert entity.async_get_supported_voices("it")[0].voice_id == "aura-2-nuova-it"
     assert "fr" not in entity.supported_languages
+    assert "sv" in entity.supported_languages  # only Flux speaks it
 
     # After a restart without Deepgram there is the last good list
     hass.data.pop(f"{DOMAIN}_voices")
@@ -541,7 +557,29 @@ async def test_voices(hass, entry, ask, aioclient_mock, hass_storage):  # noqa: 
     aioclient_mock.get(MODELS_URL, exc=TimeoutError)
     aioclient_mock.get(f"{API}/projects", status=403, json=DENIED)
     await set_options(hass, entry)
-    assert len((await ask("voices"))["result"]) == 3
+    assert len((await ask("voices"))["result"]) == 5
+
+    # When only one list can be read, the voices of the other stay
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(MODELS_URL, status=503)
+    aioclient_mock.get(FLUX_URL, json={"tts": [listed("flux-vito-it", ["it"], "flux-tts")]})
+    names = [item["voice"] for item in (await ask("voices"))["result"]]
+    assert names == [LIVIA, "aura-2-nuova-it", "flux-vito-it", "aura-asteria-en"]
+
+
+async def test_flux_alone(hass, entry, ask, aioclient_mock):  # noqa: F811
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(MODELS_URL, status=503)
+    aioclient_mock.get(FLUX_URL, json=FLUX_MODELS)
+    names = [item["voice"] for item in (await ask("voices"))["result"]]
+    assert {LIVIA, THALIA, "flux-chiara-it"} < set(names)  # Aura's are those built in
+
+
+async def test_flux_has_its_price(hass, deepgram, entry):  # noqa: F811
+    await hear(hass, "Sono le 9:30.", voice="flux-chiara-it")
+    [turn] = entry.runtime_data.turns
+    assert deepgram["asked"] == ["Sono le 9:30."]
+    assert turn["estimate"] == pytest.approx(13 * 0.045 / 1000)
 
 
 async def test_try(hass, deepgram, entry, ask):  # noqa: F811

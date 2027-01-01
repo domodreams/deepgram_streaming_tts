@@ -66,12 +66,14 @@ class FakeDeepgram:
         self.answers = {}
         self.asked = []
         self.requests = []
+        self.versions = []
         self.running = self.most = 0
         self.dropped = 0
 
     async def speak(self, request):
         said = (await request.json())["text"]
         self.requests.append((dict(request.query), request.headers["Authorization"]))
+        self.versions.append(request.match_info["version"])
         turn = self.asked.count(said)
         self.asked.append(said)
         answers = self.answers.get(said, [sound(1000)])
@@ -101,7 +103,7 @@ def run(work):
     async def main():
         fake = FakeDeepgram()
         app = web.Application()
-        app.router.add_post("/", fake.speak)
+        app.router.add_post("/{version}", fake.speak)
         runner = web.AppRunner(app, shutdown_timeout=0.1, handler_cancellation=True)
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -109,7 +111,7 @@ def run(work):
         port = site._server.sockets[0].getsockname()[1]
         try:
             async with aiohttp.ClientSession() as session:
-                client = dg.DeepgramClient(session, KEY, url=f"http://127.0.0.1:{port}/")
+                client = dg.DeepgramClient(session, KEY, url=f"http://127.0.0.1:{port}/{{version}}")
                 await asyncio.wait_for(work(fake, client), 20)
         finally:
             await runner.cleanup()
@@ -543,6 +545,57 @@ def test_full_stop():
     assert text.prepare("Luce accesa", "it") == [("Luce accesa.", False)]
     assert text.prepare("Luce accesa!", "it") == [("Luce accesa!", False)]
     assert text.prepare("はい", "ja") == [("はい", False)]
+    assert text.prepare("你好", "zh", flux=True) == [("你好", False)]
+
+
+# Flux
+
+
+def test_flux_gets_the_numbers_as_they_are():
+    said = "Sono le 7:45."
+    assert text.prepare(said, "it", flux=True) == [(said, False)]
+    parts = text.prepare("parola " * 300 + "29.", "it", flux=True)
+    assert len(parts) == 2 and not any(risky for _, risky in parts)
+
+
+def test_each_family_has_its_address():
+    async def work(fake, client):
+        await speak(client, "Ciao.", voice="aura-2-livia-it")
+        await speak(client, "Ciao.", voice="flux-chiara-it")
+        assert fake.versions == ["v1", "v2"]
+        assert [query["model"] for query, _ in fake.requests] == [
+            "aura-2-livia-it",
+            "flux-chiara-it",
+        ]
+
+    run(work)
+
+
+def test_flux_is_neither_held_nor_asked_again():
+    async def work(fake, client):
+        gate = asyncio.Event()
+
+        async def slow(request, response):
+            await response.write(sound(1000, 1000))
+            await gate.wait()
+            await response.write(sound(1000, 20000))  # a loud end
+
+        fake.answers["Oggi è il 29."] = [slow]
+        record = dg.Record()
+        stream = client.speak(pieces("Oggi è il 29."), "flux-chiara-it", record)
+        assert await asyncio.wait_for(anext(stream), 5)  # before the end is known
+        gate.set()
+        assert [chunk async for chunk in stream]
+        assert (len(fake.asked), record.repeats, record.cuts) == (1, 0, 0)
+
+    run(work)
+
+
+def test_sentences_of_other_scripts():
+    async def work():
+        return [item async for item in text.split(pieces("नमस्ते। आप कैसे हैं?"), "hi")]
+
+    assert len(asyncio.run(work())) == 2
 
 
 # The Italian numbers

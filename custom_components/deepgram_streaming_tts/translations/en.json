@@ -54,13 +54,15 @@
           "history": "Keep the history",
           "save_audio": "Save the audio",
           "sidebar": "Show the page in the sidebar",
-          "price": "Price of 1000 characters"
+          "price": "Price of 1000 characters, Aura",
+          "price_flux": "Price of 1000 characters, Flux"
         },
         "data_description": {
           "history": "The last 200 spoken texts and their figures, in Home Assistant. Turning this off deletes what was saved, audio included.",
           "save_audio": "Keeps the audio of the last 50 texts on the disk of Home Assistant. Needs the history. Turning this off deletes the saved audio.",
           "sidebar": "When off, the page stays at /deepgram-streaming-tts.",
-          "price": "For the estimate of the costs. The default is the list price of Aura-2; yours may differ."
+          "price": "For the estimate of the costs. The default is the list price of Aura-2; yours may differ.",
+          "price_flux": "The same, for the Flux voices."
         }
       }
     }

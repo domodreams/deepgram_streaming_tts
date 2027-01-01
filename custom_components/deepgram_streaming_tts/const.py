@@ -15,11 +15,13 @@ PANEL_URL = "deepgram-streaming-tts"  # the page with the history
 
 CONF_HISTORY = "history"
 CONF_PRICE = "price"
+CONF_PRICE_FLUX = "price_flux"
 CONF_SAVE_AUDIO = "save_audio"
 CONF_SIDEBAR = "sidebar"
 CONF_VOICE = "voice"
 DEFAULT_SWITCHES = {CONF_HISTORY: True, CONF_SAVE_AUDIO: False, CONF_SIDEBAR: True}
 DEFAULT_PRICE = 0.030  # USD per 1000 characters: Deepgram's list price of Aura-2
+DEFAULT_PRICE_FLUX = 0.045  # the same, of Flux
 
 # Until the list of Deepgram has been read once; the first of a language is its default
 BUILT_IN_VOICES = {
@@ -43,6 +45,16 @@ SAMPLES = {
     "fr": "Bonjour, voici ma voix à la maison.",
     "nl": "Hallo, zo klink ik bij jou thuis.",
     "ja": "こんにちは。これが私の声です。",
+    "pt": "Olá, é assim que eu falo em casa.",
+    "ru": "Привет, вот так я звучу у вас дома.",
+    "hi": "नमस्ते, घर में मेरी आवाज़ ऐसी सुनाई देती है।",
+    "zh": "你好，这就是我的声音。",
+    "ko": "안녕하세요, 이것이 제 목소리입니다.",
+    "pl": "Cześć, tak brzmi mój głos w domu.",
+    "sv": "Hej, så här låter jag hemma hos dig.",
+    "da": "Hej, sådan lyder jeg hjemme hos dig.",
+    "no": "Hei, slik høres jeg ut hjemme hos deg.",
+    "tr": "Merhaba, evde sesim böyle.",
 }
 
 
@@ -52,6 +64,7 @@ def get_settings(entry: ConfigEntry) -> dict[str, Any]:
         CONF_VOICE: DEFAULT_VOICE,
         **DEFAULT_SWITCHES,
         CONF_PRICE: DEFAULT_PRICE,
+        CONF_PRICE_FLUX: DEFAULT_PRICE_FLUX,
         **entry.data,
         **entry.options,
     }
