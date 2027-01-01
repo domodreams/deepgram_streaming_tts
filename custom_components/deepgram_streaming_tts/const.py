@@ -13,6 +13,7 @@ OTHER_DOMAINS = ("deepgram_streaming_stt", "deepgram_tts", "deepgram_stt")
 NAME = "Deepgram Streaming TTS"
 PANEL_URL = "deepgram-streaming-tts"  # the page with the history
 
+CONF_EU_SERVER = "eu_server"
 CONF_HEAD_START = "head_start"
 CONF_HISTORY = "history"
 CONF_PRICE = "price"
@@ -20,7 +21,12 @@ CONF_PRICE_FLUX = "price_flux"
 CONF_SAVE_AUDIO = "save_audio"
 CONF_SIDEBAR = "sidebar"
 CONF_VOICE = "voice"
-DEFAULT_SWITCHES = {CONF_HISTORY: True, CONF_SAVE_AUDIO: False, CONF_SIDEBAR: True}
+DEFAULT_SWITCHES = {
+    CONF_HISTORY: True,
+    CONF_SAVE_AUDIO: False,
+    CONF_SIDEBAR: True,
+    CONF_EU_SERVER: False,
+}
 DEFAULT_HEAD_START = 1.0  # seconds of audio put aside before the first word, Flux only
 DEFAULT_PRICE = 0.030  # USD per 1000 characters: Deepgram's list price of Aura-2
 DEFAULT_PRICE_FLUX = 0.045  # the same, of Flux

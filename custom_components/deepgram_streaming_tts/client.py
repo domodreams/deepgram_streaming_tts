@@ -28,6 +28,7 @@ from .text import ABRUPT, prepare, split
 _LOGGER = logging.getLogger(__name__)
 
 SPEAK_URL = "https://api.deepgram.com/{version}/speak"  # v1 for Aura, v2 for Flux
+SPEAK_URL_EU = SPEAK_URL.replace("api.", "api.eu.", 1)  # Deepgram's servers in Europe
 AUTH_URL = "https://api.deepgram.com/v1/auth/token"
 USER_AGENT = "deepgram-streaming-tts"
 KEY_TIMEOUT = aiohttp.ClientTimeout(total=10)

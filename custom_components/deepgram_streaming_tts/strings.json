@@ -54,6 +54,7 @@
           "history": "Keep the history",
           "save_audio": "Save the audio",
           "sidebar": "Show the page in the sidebar",
+          "eu_server": "Speak with the servers in Europe",
           "head_start": "Head start of the Flux voices",
           "price": "Price of 1000 characters, Aura",
           "price_flux": "Price of 1000 characters, Flux"
@@ -62,6 +63,7 @@
           "history": "The last 200 spoken texts and their figures, in Home Assistant. Turning this off deletes what was saved, audio included.",
           "save_audio": "Keeps the audio of the last 50 texts on the disk of Home Assistant. Needs the history. Turning this off deletes the saved audio.",
           "sidebar": "When off, the page stays at /deepgram-streaming-tts.",
+          "eu_server": "Sends the texts to api.eu.deepgram.com. From Europe the audio can come faster and more steadily, with fewer stops. Same key, voices and list price. The key check, the list of voices and the costs still use api.deepgram.com.",
           "head_start": "Seconds of audio put aside before the first word. More of them: fewer stops in the middle of a sentence, and a later start. When the audio comes slowly the wait gets longer by itself, up to 5 seconds. 0 turns it off.",
           "price": "For the estimate of the costs. The default is the list price of Aura-2; yours may differ.",
           "price_flux": "The same, for the Flux voices."

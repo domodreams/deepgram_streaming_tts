@@ -96,6 +96,7 @@ write them in words.
 | Keep the history | on | Texts and figures of the last 200 requests. Turning it off deletes what was saved, audio included |
 | Save the audio | off | Keeps the audio of the last 50 requests on the disk of Home Assistant. Turning it off deletes the saved audio |
 | Show the page in the sidebar | on | See [The page](#the-page) |
+| Speak with the servers in Europe | off | See [Voices that stop and start again](#voices-that-stop-and-start-again) |
 | Head start of the Flux voices | 1 s | See [Voices that stop and start again](#voices-that-stop-and-start-again) |
 | Price of 1000 characters, Aura | 0.030 | USD, for the estimate of the costs |
 | Price of 1000 characters, Flux | 0.045 | The same, for the Flux voices |
@@ -187,6 +188,12 @@ put aside before the first word: one second, or as much as *Head start of the Fl
 When the audio is arriving too slowly for that to be enough, the wait gets longer by itself, up to five
 seconds. In a very slow moment there can still be a stop. A higher value means fewer stops and a later
 start; 0 passes the audio on at once. The Aura voices are faster and do not use it.
+
+If you live in Europe, try *Speak with the servers in Europe* first: it sends the texts to
+`api.eu.deepgram.com`. From Italy, in 30 pairs of requests made at the same time, 6 of those to the usual
+server came too slowly to be heard without stops, and none of those to the European one. The key, the
+voices and the list price are the same. The key check, the list of voices and the costs still go through
+`api.deepgram.com`.
 
 ## Privacy
 
