@@ -661,3 +661,100 @@ def test_is_number():
         assert all(italian.is_number(word) for word in italian.words(number).split()[-1:])
     for word in ("mille", "uno", "casa", "centro", "settembre", "treno", "sera"):
         assert not italian.is_number(word)
+
+
+# The head start
+
+
+def paced(gap, *parts):
+    """An answer whose parts of audio arrive one every `gap` seconds."""
+
+    async def answer(request, response):
+        for part in parts:
+            await response.write(part)
+            await asyncio.sleep(gap)
+
+    return answer
+
+
+async def first_wait(client, stream, head_start):
+    """Return the seconds until the first audio, that audio, and the rest."""
+    begin = time.monotonic()
+    async with aclosing(client.speak(stream, "flux-chiara-it", None, head_start)) as speech:
+        first = await anext(speech)
+        waited = time.monotonic() - begin
+        return waited, first, b"".join([chunk async for chunk in speech])
+
+
+PART = sound(1000, 1000, 0.25)
+
+
+def test_the_head_start_is_put_aside():
+    async def work(fake, client):
+        fake.answers = {"Ciao a tutti.": [paced(0.05, *[PART] * 8)]}
+        _, first, rest = await first_wait(client, pieces("Ciao a tutti."), 1.0)
+        assert dg.BYTES_PER_SECOND <= len(first) < 2 * dg.BYTES_PER_SECOND
+        assert len(first + rest) == 8 * len(PART)
+        _, first, _ = await first_wait(client, pieces("Ciao a tutti."), 0.0)
+        assert len(first) < dg.BYTES_PER_SECOND // 2
+
+    run(work)
+
+
+def test_slow_audio_gets_a_longer_head_start():
+    async def work(fake, client):
+        said = "Questa frase dura circa due secondi."  # 2.4 s, at half the speed of speech
+        fake.answers = {said: [paced(0.5, *[PART] * 10)]}
+        _, first, _ = await first_wait(client, pieces(said), 0.25)
+        assert len(first) >= 4 * len(PART) * 0.9
+
+    run(work)
+
+
+def test_the_wait_for_the_head_start_ends(monkeypatch):
+    monkeypatch.setattr(dg, "MAX_HOLD_S", 0.3)
+
+    async def work(fake, client):
+        fake.answers = {"Ciao a tutti.": [paced(1.5, PART, PART)]}  # nothing for a while
+        waited, first, rest = await first_wait(client, pieces("Ciao a tutti."), 1.0)
+        assert 0.25 < waited < 1.2
+        assert len(first + rest) == 2 * len(PART)
+
+    run(work)
+
+
+def test_short_texts_are_heard_whole():
+    async def work(fake, client):
+        waited, first, rest = await first_wait(client, pieces("Ciao. Fatto."), 5.0)
+        assert first + rest == sound(1000) * 2 and waited < 2
+
+        async def fails():
+            yield "Ciao a tutti. E "
+            raise ValueError("the writer")
+
+        heard = []
+        with pytest.raises(ValueError, match="the writer"):
+            async for chunk in client.speak(fails(), "flux-chiara-it", None, 5.0):
+                heard.append(chunk)
+        assert b"".join(heard) == sound(1000)
+
+    run(work)
+
+
+def test_the_head_start_does_not_wait_for_the_text():
+    async def work(fake, client):
+        written = asyncio.Event()
+
+        async def text_still_coming():
+            yield "Buongiorno a tutti. E poi"
+            await written.wait()
+            yield " altro."
+
+        async with aclosing(
+            client.speak(text_still_coming(), "flux-chiara-it", None, 5.0)
+        ) as speech:
+            assert await asyncio.wait_for(anext(speech), 2) == sound(1000)
+            written.set()
+            assert [chunk async for chunk in speech]
+
+    run(work)

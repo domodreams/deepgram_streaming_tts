@@ -4,8 +4,8 @@ Each sentence is a request of its own, so the first one is heard while the other
 are still being made. The Aura voices often stop in the middle of the last word when
 a sentence ends with a number. The audio tells: a whole sentence fades out, a cut one
 is still loud. Such a sentence is kept until it is complete, and asked again if cut.
-The Flux voices do not stop early, and their audio comes at little more than the speed
-of speech: it is always passed on at once.
+The Flux voices do not stop early, but their audio comes at little more than the speed
+of speech, and now and then at half of it: some is put aside before the first word.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from .text import ABRUPT, prepare, split
 _LOGGER = logging.getLogger(__name__)
 
 SPEAK_URL = "https://api.deepgram.com/{version}/speak"  # v1 for Aura, v2 for Flux
+SPEAK_URL_EU = SPEAK_URL.replace("api.", "api.eu.", 1)  # Deepgram's servers in Europe
 AUTH_URL = "https://api.deepgram.com/v1/auth/token"
 USER_AGENT = "deepgram-streaming-tts"
 KEY_TIMEOUT = aiohttp.ClientTimeout(total=10)
@@ -38,6 +39,9 @@ BYTES_PER_SECOND = SAMPLE_RATE * 2
 TAIL = BYTES_PER_SECOND // 10  # the last 100 ms, where a cut shows
 FADE = SAMPLE_RATE // 100  # samples, 10 ms
 LOUD = 400  # whole sentences end far below
+
+MAX_HOLD_S = 5  # the longest wait for a head start, from the first audio
+CHARACTERS_PER_SECOND = 15  # of speech, more or less, in every voice tried
 
 LOOK_AHEAD = 2  # sentences asked for while another is passed on
 MAX_ATTEMPTS = 4
@@ -90,6 +94,21 @@ class _Sentence:
     risky: bool
     audio: asyncio.Queue[bytes | None] = field(default_factory=asyncio.Queue)
     error: DeepgramError | None = None
+    size: int = 0  # bytes that have arrived
+    first_at: float = 0.0
+
+    def add(self, audio: bytes) -> None:
+        """Queue audio that has arrived."""
+        self.first_at = self.first_at or time.monotonic()
+        self.size += len(audio)
+        self.audio.put_nowait(audio)
+
+    def lacks(self) -> float:
+        """Return the seconds to have in hand so that the rest arrives in time."""
+        arrived = self.size / BYTES_PER_SECOND
+        rest = len(self.text) / CHARACTERS_PER_SECOND - arrived
+        elapsed = time.monotonic() - self.first_at
+        return max(0.0, rest * (elapsed / arrived - 1)) if arrived else 0.0
 
 
 def wav_header(size: int | None = None) -> bytes:
@@ -187,9 +206,16 @@ class DeepgramClient:
         self._url = url
 
     async def speak(
-        self, stream: AsyncIterable[str], voice: str, record: Record | None = None
+        self,
+        stream: AsyncIterable[str],
+        voice: str,
+        record: Record | None = None,
+        head_start: float = 0.0,
     ) -> AsyncGenerator[bytes]:
         """Yield the audio of a text, 16-bit mono samples, in order.
+
+        With a head start, the first audio is passed on only when there are that many
+        seconds of it, or more if it is arriving too slowly to be heard without stops.
 
         A sentence that fails is left out; the error is raised only if nothing
         could be spoken, or if the key is wrong. No audio at all and no error:
@@ -201,6 +227,8 @@ class DeepgramClient:
         tasks: list[asyncio.Task[None]] = []
         started = 0.0
         size = 0
+        held = bytearray()  # the head start, until it is enough
+        held_since = 0.0
 
         async def listen() -> AsyncGenerator[str]:
             async for piece in stream:
@@ -225,18 +253,51 @@ class DeepgramClient:
             finally:
                 sentences.put_nowait(None)
 
+        def ready(item: _Sentence, complete: bool) -> bool:
+            """Tell if what is held can be passed on."""
+            nonlocal head_start
+            if head_start:
+                seconds = len(held) / BYTES_PER_SECOND
+                waited = time.monotonic() - held_since if held else 0.0
+                if complete:
+                    # The next sentence is part of the wait, a text not written yet is not
+                    enough = sentences.empty()
+                else:
+                    enough = seconds >= max(head_start, item.lacks())
+                if not held or not (enough or waited >= MAX_HOLD_S):
+                    return False
+                head_start = 0.0
+            return True
+
+        def pass_on() -> bytes:
+            """Empty what is held, and write it down as heard."""
+            nonlocal size
+            audio = bytes(held)
+            held.clear()
+            if record.first_ms is None:
+                record.first_ms = _ms_since(started)
+            size += len(audio)
+            record.audio_s = round(size / BYTES_PER_SECOND, 2)
+            if record.keep_audio:
+                record.audio += audio
+            return audio
+
         planner = asyncio.create_task(plan())
         error: DeepgramError | None = None
         try:
             while item := await sentences.get():
-                while audio := await item.audio.get():
-                    if record.first_ms is None:
-                        record.first_ms = _ms_since(started)
-                    size += len(audio)
-                    record.audio_s = round(size / BYTES_PER_SECOND, 2)
-                    if record.keep_audio:
-                        record.audio += audio
-                    yield audio
+                audio: bytes | None = b""
+                while audio is not None:
+                    left = held_since + MAX_HOLD_S - time.monotonic() if held else None
+                    try:
+                        audio = await asyncio.wait_for(item.audio.get(), left)
+                    except TimeoutError:
+                        audio = b""
+                    if audio and not held:
+                        held_since = time.monotonic()
+                    held += audio or b""
+                    if ready(item, audio is None) and held:
+                        yield pass_on()
                 places.release()
                 if item.error:
                     error = item.error
@@ -244,7 +305,9 @@ class DeepgramClient:
                     record.error = str(error)
                     if isinstance(error, DeepgramAuthError):
                         break
-            else:
+            if held:
+                yield pass_on()
+            if item is None:
                 await planner  # an error of whoever writes the text
             if error and (not size or isinstance(error, DeepgramAuthError)):
                 raise error
@@ -297,7 +360,7 @@ class DeepgramClient:
                         held += chunk
                         ready = (len(held) - TAIL) // 2 * 2
                         if not item.risky and ready > 0:
-                            item.audio.put_nowait(bytes(held[:ready]))
+                            item.add(bytes(held[:ready]))
                             del held[:ready]
                             passed_on = True
                 if not held:
@@ -330,7 +393,7 @@ class DeepgramClient:
         if best is None or loudness > LOUD:
             fade_out(audio)
         if audio:
-            item.audio.put_nowait(bytes(audio))
+            item.add(bytes(audio))
         if best is None and error:
             raise error
 

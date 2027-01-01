@@ -25,14 +25,24 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .client import (
     BYTES_PER_SECOND,
+    SPEAK_URL,
+    SPEAK_URL_EU,
     VOICE,
     DeepgramAuthError,
     DeepgramClient,
     DeepgramError,
     Record,
+    is_flux,
     wav_header,
 )
-from .const import CONF_VOICE, DOMAIN, PANEL_URL, get_settings
+from .const import (
+    CONF_EU_SERVER,
+    CONF_HEAD_START,
+    CONF_VOICE,
+    DOMAIN,
+    PANEL_URL,
+    get_settings,
+)
 from .voices import async_find_voice, async_get_voices
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,13 +76,20 @@ async def async_speak(
     record: Record,
 ) -> AsyncGenerator[bytes]:
     """Yield the audio of a text, and keep what happened in the history."""
-    client = DeepgramClient(async_get_clientsession(hass), entry.data[CONF_API_KEY])
+    settings = get_settings(entry)
+    client = DeepgramClient(
+        async_get_clientsession(hass),
+        entry.data[CONF_API_KEY],
+        url=SPEAK_URL_EU if settings[CONF_EU_SERVER] else SPEAK_URL,
+    )
     # It is not there during a reload
     history = getattr(entry, "runtime_data", None)
     record.keep_audio = bool(history and history.save_audio)
+    head_start = settings[CONF_HEAD_START] if is_flux(voice) else 0.0
     ended = False
     try:
-        async with aclosing(client.speak(stream, voice, record)) as chunks:
+        speech = client.speak(stream, voice, record, head_start)
+        async with aclosing(speech) as chunks:
             async for chunk in chunks:
                 yield chunk
         ended = True

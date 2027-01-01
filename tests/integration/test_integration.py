@@ -10,7 +10,6 @@ import asyncio
 import io
 import subprocess
 import wave
-from functools import partial
 from pathlib import Path
 
 import pytest
@@ -185,6 +184,8 @@ async def test_options(hass, aioclient_mock, entry):
         "history": True,
         "save_audio": False,
         "sidebar": True,
+        "eu_server": False,
+        "head_start": 1.0,
         "price": 0.03,
         "price_flux": 0.045,
     }
@@ -237,12 +238,13 @@ async def deepgram(hass, entry, monkeypatch):
     Its ``status`` can be set to refuse, and ``gate`` to keep the last text waiting.
     """
     pytest_socket.enable_socket()
-    fake = {"status": 200, "asked": [], "voices": [], "gate": None}
+    fake = {"status": 200, "asked": [], "voices": [], "paths": [], "gate": None}
 
     async def speak(request):
         said = (await request.json())["text"]
         fake["asked"].append(said)
         fake["voices"].append(request.query["model"])
+        fake["paths"].append(request.path)
         if fake["status"] != 200:
             return web.Response(status=fake["status"])
         if fake["gate"] and "Ultima" in said:
@@ -251,6 +253,7 @@ async def deepgram(hass, entry, monkeypatch):
 
     app = web.Application()
     app.router.add_post("/", speak)
+    app.router.add_post("/eu", speak)
     runner = web.AppRunner(app, shutdown_timeout=0.1)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -261,11 +264,8 @@ async def deepgram(hass, entry, monkeypatch):
         "custom_components.deepgram_streaming_tts.api.API_URL", f"http://127.0.0.1:{port}/v1"
     )
     module = __import__("custom_components.deepgram_streaming_tts.tts", fromlist=["tts"])
-    monkeypatch.setattr(
-        module,
-        "DeepgramClient",
-        partial(module.DeepgramClient, url=f"http://127.0.0.1:{port}/"),
-    )
+    monkeypatch.setattr(module, "SPEAK_URL", f"http://127.0.0.1:{port}/")
+    monkeypatch.setattr(module, "SPEAK_URL_EU", f"http://127.0.0.1:{port}/eu")
     yield fake
     await runner.cleanup()
 
@@ -283,6 +283,14 @@ def ask_for(hass, message, language=None, **options):
 async def hear(hass, message, language=None, **options):
     stream = ask_for(hass, message, language, **options)
     return stream, b"".join([chunk async for chunk in stream.async_stream_result()])
+
+
+async def test_the_servers_in_europe(hass, deepgram, entry):
+    await hear(hass, "Buongiorno a tutti.")
+    hass.config_entries.async_update_entry(entry, options={"eu_server": True})
+    await hass.async_block_till_done()
+    await hear(hass, "Buonasera a tutti.")
+    assert deepgram["paths"] == ["/", "/eu"]
 
 
 def seconds(sound):
