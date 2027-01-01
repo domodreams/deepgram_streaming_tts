@@ -185,6 +185,7 @@ async def test_options(hass, aioclient_mock, entry):
         "history": True,
         "save_audio": False,
         "sidebar": True,
+        "head_start": 1.0,
         "price": 0.03,
         "price_flux": 0.045,
     }

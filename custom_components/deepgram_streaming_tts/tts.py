@@ -30,9 +30,10 @@ from .client import (
     DeepgramClient,
     DeepgramError,
     Record,
+    is_flux,
     wav_header,
 )
-from .const import CONF_VOICE, DOMAIN, PANEL_URL, get_settings
+from .const import CONF_HEAD_START, CONF_VOICE, DOMAIN, PANEL_URL, get_settings
 from .voices import async_find_voice, async_get_voices
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,9 +71,11 @@ async def async_speak(
     # It is not there during a reload
     history = getattr(entry, "runtime_data", None)
     record.keep_audio = bool(history and history.save_audio)
+    head_start = get_settings(entry)[CONF_HEAD_START] if is_flux(voice) else 0.0
     ended = False
     try:
-        async with aclosing(client.speak(stream, voice, record)) as chunks:
+        speech = client.speak(stream, voice, record, head_start)
+        async with aclosing(speech) as chunks:
             async for chunk in chunks:
                 yield chunk
         ended = True

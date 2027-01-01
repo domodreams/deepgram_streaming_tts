@@ -32,6 +32,7 @@ from homeassistant.helpers.selector import (
 
 from .client import DeepgramAuthError, DeepgramError, async_validate_key
 from .const import (
+    CONF_HEAD_START,
     CONF_PRICE,
     CONF_PRICE_FLUX,
     CONF_VOICE,
@@ -53,6 +54,15 @@ from .voices import (
 _LOGGER = logging.getLogger(__name__)
 
 KEY_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+HEAD_START_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=0,
+        max=5,
+        step=0.25,
+        unit_of_measurement="s",
+        mode=NumberSelectorMode.SLIDER,
+    )
+)
 PRICE_SELECTOR = NumberSelector(
     NumberSelectorConfig(
         min=0,
@@ -212,6 +222,7 @@ class DeepgramStreamOptionsFlow(OptionsFlowWithReload):
         selectors = {
             CONF_VOICE: _voice_selector(async_get_voices(self.hass, now[CONF_VOICE])),
             **dict.fromkeys(DEFAULT_SWITCHES, BooleanSelector()),
+            CONF_HEAD_START: HEAD_START_SELECTOR,
             CONF_PRICE: PRICE_SELECTOR,
             CONF_PRICE_FLUX: PRICE_SELECTOR,
         }
